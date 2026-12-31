@@ -17,6 +17,7 @@ import threading
 from typing import Any, Dict, Optional, Tuple
 
 from core.countdown_core import (
+    MINI_STYLES,
     ConfigCorruptError,
     load_config_dict,
     merge_config,
@@ -197,6 +198,8 @@ def load_config(app: Any) -> None:
     """
     with _config_lock:
         app._loaded_keys = set()
+        app._mini_style = "ring"
+        app._mini_translucent = False
         try:
             config = load_config_dict(app._config_file)
             if not isinstance(config, dict):
@@ -225,6 +228,10 @@ def load_config(app: Any) -> None:
             app._theme_custom = sanitize_theme_custom(config.get("theme_custom"))
             app.COLORS = resolve_theme(app._theme_id, app._theme_custom)
             app._mini_text = normalize_mini_text(config.get("mini_text"))
+            style = config.get("mini_style")
+            if isinstance(style, str) and style in MINI_STYLES:
+                app._mini_style = style
+            app._mini_translucent = config.get("mini_translucent") is True
             from services.sound import (
                 normalize_sound_history,
                 normalize_sound_id,
@@ -355,6 +362,8 @@ def save_config(app: Any) -> None:
             config = merge_mini_position(config, app._mini_pos)
             config = merge_mini_size(config, app._mini_size)
             config = merge_mini_text(config, app._mini_text)
+            config["mini_style"] = getattr(app, "_mini_style", "ring")
+            config["mini_translucent"] = getattr(app, "_mini_translucent", False)
             mode = "mini" if app._is_mini else "full"
             history = normalize_sound_history(getattr(app, "_sound_history", []))
             shift_start = _normalize_shift_hms(

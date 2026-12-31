@@ -14,42 +14,24 @@ from core.countdown_core import (
     validate_shift,
 )
 from ui.design.themed import register_themed, themed_frame, themed_label
-from ui.design.tokens import FONT_BODY, FONT_CAPTION, SPACE_SM, SPACE_XS
-from ui.settings.layout import card, pill, section_title, selectable_row, set_selectable_selected
+from ui.design.tokens import FONT_CAPTION, SPACE_SM, SPACE_XS
+from ui.settings.layout import divider, pill, switch_row
 
 logger = logging.getLogger("count_down_tool")
 
 
 def build_shift_section(app, parent, c, refreshers) -> None:
     """班次顺延：启用开关、开始/结束时刻、预览与保存。"""
-    shift_card = card(parent, c)
+    shift_card = parent
     win = getattr(app, "_settings_window", None)
 
-    section_title(shift_card, app, c, "班次顺延")
-
-    themed_label(
-        shift_card,
-        app,
-        "晚到 Δ 分钟 → 下班目标顺延 Δ；第一版不支持跨日班次。",
-        fg_role="text_muted",
-        bg_role="card",
-        font_size=FONT_CAPTION,
-        c=c,
-        wraplength=420,
-        justify=tk.LEFT,
-        padx=SPACE_SM,
-    ).pack(fill=tk.X, pady=(0, SPACE_SM))
-
-    # 启用行占位：在 _toggle_enabled 定义后再创建
-    enable_host = themed_frame(shift_card, app, role="card", c=c)
+    enable_host = themed_frame(shift_card, app, role="bg", c=c)
     enable_host.pack(fill=tk.X)
-
-    auto_host = themed_frame(shift_card, app, role="card", c=c)
-    auto_host.pack(fill=tk.X)
+    divider(parent, c)
 
     # —— 开始 / 结束 ——
-    form = themed_frame(shift_card, app, role="card", c=c)
-    form.pack(fill=tk.X, padx=SPACE_SM, pady=(SPACE_XS, 0))
+    form = themed_frame(shift_card, app, role="bg", c=c)
+    form.pack(fill=tk.X, pady=10)
 
     start_var = tk.StringVar(
         value=str(getattr(app, "_shift_start", "09:00:00") or "09:00:00")
@@ -59,43 +41,35 @@ def build_shift_section(app, parent, c, refreshers) -> None:
     )
 
     def _row(label: str, var: tk.StringVar) -> tk.Entry:
-        row = themed_frame(form, app, role="card", c=c)
-        row.pack(fill=tk.X, pady=(0, SPACE_XS))
+        row = themed_frame(form, app, role="bg", c=c)
+        row.pack(side="left", expand=True, fill="x", padx=4)
         themed_label(
             row,
             app,
             label,
-            fg_role="text",
-            bg_role="card",
-            font_size=FONT_BODY,
+            fg_role="text_muted",
+            bg_role="bg",
+            font_size=FONT_CAPTION,
             c=c,
             width=8,
-        ).pack(side=tk.LEFT)
+        ).pack(anchor="w", pady=(0, 8))
         entry = tk.Entry(
             row,
             textvariable=var,
-            font=app._font("label", FONT_BODY),
-            bg=c.get("input_bg", c["chip"]),
+            font=app._font("time", 16),
+            justify="center",
+            bg=c["chip"],
             fg=c["text"],
             insertbackground=c["text"],
             relief=tk.FLAT,
             width=12,
         )
-        register_themed(entry, bg="input_bg", fg="text", insertbackground="text")
-        entry.pack(side=tk.LEFT, padx=(SPACE_SM, 0), ipady=SPACE_XS)
-        themed_label(
-            row,
-            app,
-            "HH:MM:SS",
-            fg_role="text_muted",
-            bg_role="card",
-            font_size=FONT_CAPTION,
-            c=c,
-        ).pack(side=tk.LEFT, padx=(SPACE_SM, 0))
+        register_themed(entry, bg="chip", fg="text", insertbackground="text")
+        entry.pack(fill="x", ipady=9)
         return entry
 
-    start_entry = _row("开始", start_var)
-    end_entry = _row("结束", end_var)
+    _row("班次开始", start_var)
+    _row("班次结束", end_var)
 
     preview_lbl = themed_label(
         shift_card,
@@ -109,9 +83,11 @@ def build_shift_section(app, parent, c, refreshers) -> None:
         wraplength=420,
         padx=SPACE_SM,
     )
-    preview_lbl.pack(fill=tk.X, pady=(SPACE_SM, SPACE_XS))
+    preview_lbl.pack(fill=tk.X, pady=10, ipady=14)
 
-    btn_row = themed_frame(shift_card, app, role="card", c=c)
+    auto_host = themed_frame(shift_card, app, role="bg", c=c)
+    auto_host.pack(fill=tk.X)
+    btn_row = themed_frame(shift_card, app, role="bg", c=c)
     btn_row.pack(fill=tk.X, padx=SPACE_SM, pady=(SPACE_XS, 0))
 
     def _toast(msg: str, *, kind: str = "ok") -> None:
@@ -202,9 +178,9 @@ def build_shift_section(app, parent, c, refreshers) -> None:
         delta_m = int(delta.total_seconds() // 60) if delta is not None else 0
         try:
             preview_lbl.config(
-                text=f"时长 {span} · 若现在开始 → 目标 {label}"
+                text=f"班次时长  {span}\n现在开始，将在 {label} 结束"
                 + (f"（已晚 {delta_m} 分）" if delta_m > 0 else ""),
-                fg=palette.get("text_dim", palette["text"]),
+                fg=palette["accent_glow"],
             )
         except tk.TclError:
             pass
@@ -240,38 +216,15 @@ def build_shift_section(app, parent, c, refreshers) -> None:
             pass
         _toast("班次配置已保存")
 
-    enable_lbl = selectable_row(
-        enable_host,
-        app,
-        c,
-        "启用班次顺延",
-        selected=False,
-        on_click=_toggle_enabled,
-        pady=SPACE_SM,
+    paint_enabled = switch_row(
+        enable_host, app, "启用班次顺延", "从开始计时的那一刻起，计算一个班次",
+        lambda: app._shift_enabled, _toggle_enabled,
     )
 
-    auto_lbl = selectable_row(
-        auto_host,
-        app,
-        c,
-        "启动时自动按班次倒计时",
-        selected=False,
-        on_click=_toggle_auto_start,
-        pady=SPACE_SM,
+    paint_auto = switch_row(
+        auto_host, app, "启动时自动按班次倒计时", "早于班次开始时间时跳过",
+        lambda: app._shift_enabled and app._auto_start_shift, _toggle_auto_start,
     )
-
-    themed_label(
-        auto_host,
-        app,
-        "早于班次开始时静默跳过，不弹窗。",
-        fg_role="text_muted",
-        bg_role="card",
-        font_size=FONT_CAPTION,
-        c=c,
-        wraplength=420,
-        justify=tk.LEFT,
-        padx=SPACE_SM,
-    ).pack(fill=tk.X, pady=(0, SPACE_XS))
 
     for var in (start_var, end_var):
         try:
@@ -281,39 +234,17 @@ def build_shift_section(app, parent, c, refreshers) -> None:
 
     pill(
         btn_row,
-        "保存班次",
+        "保存时间",
         app=app,
         c=c,
         primary=True,
         command=_save,
-    ).pack(side=tk.LEFT)
+    ).pack(side=tk.RIGHT)
 
     def _refresh():
-        enabled = bool(getattr(app, "_shift_enabled", False))
-        auto_on = bool(getattr(app, "_auto_start_shift", False)) and enabled
-        try:
-            set_selectable_selected(enable_lbl, enabled, text="启用班次顺延")
-        except tk.TclError:
-            pass
-        try:
-            set_selectable_selected(
-                auto_lbl, auto_on, text="启动时自动按班次倒计时"
-            )
-        except tk.TclError:
-            pass
-        # 外部刷新时同步输入框（主题重建后）
-        try:
-            cur_s = str(getattr(app, "_shift_start", "09:00:00") or "09:00:00")
-            cur_e = str(getattr(app, "_shift_end", "18:00:00") or "18:00:00")
-            if start_var.get() != cur_s:
-                start_var.set(cur_s)
-            if end_var.get() != cur_e:
-                end_var.set(cur_e)
-        except tk.TclError:
-            pass
+        paint_enabled()
+        paint_auto()
         _update_preview()
 
     refreshers.append(_refresh)
     _refresh()
-    # 避免未使用警告（Entry 保留引用防 GC）
-    _ = (start_entry, end_entry)

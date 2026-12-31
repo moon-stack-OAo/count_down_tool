@@ -14,7 +14,7 @@ from typing import Any, Dict, Optional, Tuple, Union
 
 logger = logging.getLogger("count_down_tool")
 
-__version__ = "1.4.6"
+__version__ = "1.5.0"
 APP_NAME = "倒计时工具"
 APP_NAME_EN = "Count Down Tool"
 
@@ -607,9 +607,11 @@ MINI_TEXT_COLOR_KEYS = (
 )
 
 # Mini 字色角色 → 默认主题键
+MINI_STYLES = {"ring": "环形进度", "capsule": "灵动胶囊", "dashboard": "时间仪表盘", "minimal": "极简增强"}
+
 MINI_TEXT_DEFAULTS = {
     "clock": "text_dim",
-    "countdown_running": "white",
+    "countdown_running": "text",
     "countdown_paused": "text_dim",
     "countdown_finished": "success",
 }
@@ -618,7 +620,7 @@ MINI_TEXT_ROLES = tuple(MINI_TEXT_DEFAULTS.keys())
 
 # 菜单显示名（中文）
 MINI_TEXT_ROLE_LABELS = {
-    "clock": "当前时间",
+    "clock": "结束时间",
     "countdown_running": "倒计时·运行中",
     "countdown_paused": "倒计时·暂停",
     "countdown_finished": "倒计时·结束",

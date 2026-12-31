@@ -104,10 +104,14 @@ def verify_file_sha256(path: str, expected_sha256: str) -> str:
                 os.remove(path)
         except OSError:
             pass
-        raise RuntimeError(
+        raise UpdateChecksumMismatch(
             f"SHA256 校验失败（期望 {expect}，实际 {actual}），文件可能被篡改或损坏"
         )
     return actual
+
+
+class UpdateChecksumMismatch(RuntimeError):
+    """下载包与发布方提供的校验值不一致。"""
 
 
 class MissingUpdateSha256Error(RuntimeError):

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""设置 · 系统分区。"""
+"""常规设置及系统操作。"""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ import tkinter as tk
 
 from services.autostart import is_autostart_enabled, set_autostart
 from ui.app_dialogs import show_error
-from ui.design.themed import themed_frame, themed_label
-from ui.design.tokens import FONT_CAPTION, SPACE_SM, SPACE_XS
-from ui.settings.layout import card, divider, pill, selectable_row, set_selectable_selected
+from ui.design.themed import themed_label
+from ui.settings.layout import choices, divider, option_row, switch_row
+from ui.window_chrome_dialog import action_button
 
 logger = logging.getLogger("count_down_tool")
 
@@ -41,8 +41,27 @@ def open_path_in_file_manager(path: str) -> None:
 
 
 def build_system_section(app, parent, c, refreshers) -> None:
-    sys_card = card(parent, c)
+    from core.countdown_core import (
+        STARTUP_MODE_FULL,
+        STARTUP_MODE_MINI,
+        STARTUP_MODE_REMEMBER,
+        normalize_startup_mode,
+    )
+
     win = getattr(app, "_settings_window", None)
+    themed_label(parent, app, "启动模式", bg_role="bg").pack(anchor="w")
+
+    def set_mode(mode):
+        app._startup_mode = normalize_startup_mode(mode)
+        app._save_config()
+        refresh_mode()
+
+    refresh_mode = choices(parent, app, (
+        (STARTUP_MODE_REMEMBER, "记住上次"), (STARTUP_MODE_FULL, "完整窗口"),
+        (STARTUP_MODE_MINI, "Mini"),
+    ), lambda: app._startup_mode, set_mode)
+    refreshers.append(refresh_mode)
+    divider(parent, c)
 
     is_win = platform.system() == "Windows"
 
@@ -81,44 +100,19 @@ def build_system_section(app, parent, c, refreshers) -> None:
         except (ImportError, AttributeError, RuntimeError, tk.TclError):
             pass
 
-    auto_lbl = None
+    switches = []
     if is_win:
-        auto_lbl = selectable_row(
-            sys_card,
-            app,
-            c,
-            "开机自启",
-            selected=False,
-            on_click=_toggle_autostart,
-            pady=SPACE_SM,
-        )
+        switches.append(switch_row(parent, app, "开机自启", "登录 Windows 后自动打开倒计时",
+                                   lambda: app._autostart, _toggle_autostart))
+    switches.append(switch_row(parent, app, "启动时检查更新", "有新版本时提示提醒",
+                               lambda: app._check_update_on_start, _toggle_check_update))
 
-    upd_lbl = selectable_row(
-        sys_card,
-        app,
-        c,
-        "启动时检查更新",
-        selected=False,
-        on_click=_toggle_check_update,
-        pady=SPACE_SM,
-    )
+    def _refresh():
+        for refresh in switches:
+            refresh()
 
-    themed_label(
-        sys_card,
-        app,
-        "手动检查请到「关于」页",
-        fg_role="text_muted",
-        bg_role="card",
-        font_size=FONT_CAPTION,
-        c=c,
-        padx=SPACE_SM,
-    ).pack(fill=tk.X, pady=(0, SPACE_XS))
-
-    # —— 配置目录 / Mini 重置 ——
-    divider(sys_card, c)
-
-    util_row = themed_frame(sys_card, app, role="card", c=c)
-    util_row.pack(fill=tk.X, pady=(SPACE_XS, 0))
+    refreshers.append(_refresh)
+    divider(parent, c)
 
     def _open_config_dir():
         from core.countdown_core import user_config_dir
@@ -134,11 +128,19 @@ def build_system_section(app, parent, c, refreshers) -> None:
                 parent=win or app.master,
             )
 
+    row, _ = option_row(parent, app, "配置与日志", "查看本机保存的设置和运行日志")
+    action_button(row, app, "打开目录", _open_config_dir).pack(side="right")
+
+
+def build_reset_mini_row(app, parent, on_reset):
+    win = app._settings_window
+
     def _reset_mini_layout():
         from ui.mini_window import reset_mini_layout
 
         try:
             reset_mini_layout(app)
+            on_reset()
             from ui.settings.shell import show_settings_toast
 
             if not show_settings_toast(app, "已恢复 Mini 默认位置与大小"):
@@ -158,40 +160,13 @@ def build_system_section(app, parent, c, refreshers) -> None:
                 parent=win or app.master,
             )
 
-    pill(
-        util_row,
-        "打开配置目录",
-        app=app,
-        c=c,
-        primary=False,
-        command=_open_config_dir,
-    ).pack(side=tk.LEFT, padx=(0, SPACE_SM))
-    pill(
-        util_row,
-        "重置 Mini 位置/大小",
-        app=app,
-        c=c,
-        primary=False,
-        command=_reset_mini_layout,
-    ).pack(side=tk.LEFT)
+    row, _ = option_row(parent, app, "恢复默认位置和大小", "将 Mini 窗口移回屏幕右下角")
+    action_button(row, app, "重置窗口", _reset_mini_layout).pack(side="right")
 
-    # —— 忽略的更新版本 ——
-    divider(sys_card, c)
 
-    ign_lbl = themed_label(
-        sys_card,
-        app,
-        "",
-        fg_role="text_muted",
-        bg_role="card",
-        font_size=FONT_CAPTION,
-        c=c,
-        padx=SPACE_SM,
-    )
-    ign_lbl.pack(fill=tk.X, pady=(0, SPACE_XS))
-
-    ign_btn_row = themed_frame(sys_card, app, role="card", c=c)
-    ign_btn_row.pack(fill=tk.X)
+def build_ignored_row(app, parent, refreshers):
+    win = app._settings_window
+    row, ign_lbl = option_row(parent, app, "已忽略的版本", "未忽略任何版本")
 
     def _clear_ignored():
         app._ignored_update_version = ""
@@ -222,37 +197,15 @@ def build_system_section(app, parent, c, refreshers) -> None:
                 parent=win or app.master,
             )
 
-    clear_ign_btn = pill(
-        ign_btn_row,
-        "清除忽略版本",
-        app=app,
-        c=c,
-        primary=False,
-        command=_clear_ignored,
-    )
-    clear_ign_btn.pack(side=tk.LEFT)
+    clear_ign_btn = action_button(row, app, "清除忽略", _clear_ignored)
 
     def _refresh():
-        auto = bool(getattr(app, "_autostart", False))
-        check = bool(getattr(app, "_check_update_on_start", True))
-        try:
-            if auto_lbl is not None:
-                set_selectable_selected(auto_lbl, auto, text="开机自启")
-            set_selectable_selected(upd_lbl, check, text="启动时检查更新")
-        except tk.TclError:
-            pass
         ign = str(getattr(app, "_ignored_update_version", "") or "").strip()
-        try:
-            if ign:
-                ign_lbl.config(text=f"已忽略更新版本：v{ign}")
-                if not clear_ign_btn.winfo_ismapped():
-                    clear_ign_btn.pack(side=tk.LEFT)
-            else:
-                ign_lbl.config(text="未忽略任何版本")
-                if clear_ign_btn.winfo_ismapped():
-                    clear_ign_btn.pack_forget()
-        except tk.TclError:
-            pass
+        ign_lbl.config(text=f"v{ign}" if ign else "未忽略任何版本")
+        if ign:
+            clear_ign_btn.pack(side="right")
+        else:
+            clear_ign_btn.pack_forget()
 
     refreshers.append(_refresh)
     _refresh()

@@ -24,6 +24,7 @@ class UIActions(Protocol):
     reset_mini_size: Callable[..., Any]
     show_mini_text_picker: Callable[..., Any]
     show_update_available: Callable[..., Any]
+    show_update_failure: Callable[..., Any]
     show_update_progress: Callable[..., Any]
     update_progress: Callable[..., Any]
     close_progress: Callable[..., Any]
@@ -40,6 +41,7 @@ class UIActionsBundle:
     reset_mini_size: Callable[..., Any]
     show_mini_text_picker: Callable[..., Any]
     show_update_available: Callable[..., Any]
+    show_update_failure: Callable[..., Any]
     show_update_progress: Callable[..., Any]
     update_progress: Callable[..., Any]
     close_progress: Callable[..., Any]
@@ -56,6 +58,7 @@ def bind_default_ui_actions(app) -> UIActionsBundle:
     from ui.update_dialog import (
         close_progress,
         show_update_available,
+        show_update_failure,
         show_update_progress,
         update_progress,
     )
@@ -67,6 +70,7 @@ def bind_default_ui_actions(app) -> UIActionsBundle:
         reset_mini_size=reset_mini_size,
         show_mini_text_picker=show_mini_text_picker,
         show_update_available=show_update_available,
+        show_update_failure=show_update_failure,
         show_update_progress=show_update_progress,
         update_progress=update_progress,
         close_progress=close_progress,

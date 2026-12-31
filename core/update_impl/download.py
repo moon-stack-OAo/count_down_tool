@@ -6,6 +6,7 @@ from __future__ import annotations
 import http.client
 import os
 import socket
+import tempfile
 import threading
 import time
 import urllib.error
@@ -83,20 +84,24 @@ def download_file(
 
     for attempt in range(1, attempts + 1):
         if cancel_event is not None and cancel_event.is_set():
-            _remove_partial(abs_dest)
             raise DownloadCancelled("下载已取消")
         try:
-            return _download_once(
-                url,
-                abs_dest,
-                timeout=timeout,
-                progress=progress,
-                expected_size=expected_size,
-                expected_sha256=expected_sha256,
-                cancel_event=cancel_event,
-            )
+            # 同卷暂存，取消、校验失败或重试时只清理本次下载。
+            with tempfile.TemporaryDirectory(dir=os.path.dirname(abs_dest)) as tmp:
+                partial = _download_once(
+                    url,
+                    os.path.join(tmp, "update.part"),
+                    timeout=timeout,
+                    progress=progress,
+                    expected_size=expected_size,
+                    expected_sha256=expected_sha256,
+                    cancel_event=cancel_event,
+                )
+                if cancel_event is not None and cancel_event.is_set():
+                    raise DownloadCancelled("下载已取消")
+                os.replace(partial, abs_dest)
+            return abs_dest
         except DownloadCancelled:
-            _remove_partial(abs_dest)
             raise
         except (
             OSError,
@@ -107,7 +112,6 @@ def download_file(
             http.client.HTTPException,
         ) as exc:
             last_exc = exc
-            _remove_partial(abs_dest)
             if not _should_retry(exc) or attempt >= attempts:
                 raise
             delay = _RETRY_BASE_DELAY * (2 ** (attempt - 1))

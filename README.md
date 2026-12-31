@@ -2,14 +2,14 @@
 
 ![Python](https://img.shields.io/badge/python-3.11-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)
-![Windows](https://img.shields.io/badge/Windows%20(v1.4.6)-0078D6?logo=windows&logoColor=white)
-![macOS](https://img.shields.io/badge/macOS%20(v1.4.6)-000000?logo=apple&logoColor=white)
-![Version](https://img.shields.io/badge/version-1.4.6-brightgreen.svg)
+![Windows](https://img.shields.io/badge/Windows%20(v1.5.0)-0078D6?logo=windows&logoColor=white)
+![macOS](https://img.shields.io/badge/macOS%20(v1.5.0)-000000?logo=apple&logoColor=white)
+![Version](https://img.shields.io/badge/version-1.5.0-brightgreen.svg)
 ![License](https://img.shields.io/badge/license-MIT-green.svg)
 
 基于 **Python + Tkinter** 的深色主题桌面倒计时工具（完整模式 + Mini 小组件）。
 
-**当前版本：1.4.6**（变更见 [CHANGELOG.md](CHANGELOG.md)）
+**当前版本：1.5.0**（变更见 [CHANGELOG.md](CHANGELOG.md)）
 
 ---
 
@@ -18,8 +18,7 @@
 - **倒计时**：自定义到期时间（时/分/秒，可直接键入），实时剩余时间与进度条
 - **运行锁定**：进行中锁定到期时间与快捷预设；暂停后可改时间/选新目标再继续；未改时间则继续时按原目标相对当前时刻重算剩余
 - **Mini 桌面小组件**：右下角迷你悬浮窗，始终置顶，可拖动；边缘/四角可缩放并记住大小
-- **设置中心**：外观（主题、默认启动模式、Mini 字色）/ 声音 / 系统（开机自启、**启动时**检查更新、配置目录、重置 Mini）/ 关于（**手动
-  **检查更新、弹窗查看日志、复制版本）
+- **设置中心**：常规、外观、班次、声音、Mini 窗口、关于
 - **系统托盘**（Windows）/ **菜单栏「设置」**（macOS）— 常用快捷入口
 - **开机自启**（Windows）
 - **主题切换**：石板青蓝、暗夜紫、暖琥珀、翠绿、浅色
@@ -60,6 +59,9 @@ pip install -r requirements-dev.txt
 ### Mini 模式
 
 - 默认可出现在桌面右下角；位置与尺寸写入用户配置
+- 在「设置 → Mini 窗口」预览环形进度、灵动胶囊、时间仪表盘或极简增强，可选透明、半透明或实色背景
+- 在「窗口大小」选择紧凑、标准或大号，或输入宽高后点击「应用尺寸」。完整模式下设置的尺寸会在下次打开 Mini 时生效
+- 悬停显示操作按钮，双击倒计时返回主窗
 - 设置入口：主窗 ⚙、Windows **系统托盘**、macOS **菜单栏「设置」**
 - Mini 上：`Esc` 关闭 Mini，`T` 切换透明；无右键菜单（设置统一走上述入口）
 - 真正退出：托盘 / 菜单栏「退出」
@@ -88,7 +90,7 @@ pip install -r requirements-dev.txt
 
 ## 打包构建
 
-版本号读取自 `core.countdown_core.__version__`（当前 **1.4.6**）。CI 打 tag 时要求 tag 与代码版本一致。
+版本号读取自 `core.countdown_core.__version__`（当前 **1.5.0**）。CI 打 tag 时要求 tag 与代码版本一致。
 
 ### 统一 PyInstaller 配置
 

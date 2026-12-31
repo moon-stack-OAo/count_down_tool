@@ -62,6 +62,25 @@ def _make_app(config_file: str, **overrides):
 
 
 class TestConfigStoreLoad(unittest.TestCase):
+    def test_mini_style_round_trip(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+            "app.config_store.is_autostart_enabled", return_value=False
+        ):
+            path = os.path.join(tmp, "config.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"mini_style": [], "mini_size": [235, 52], "transparent_mode": True}, f)
+            app = _make_app(path)
+            config_store.load_config(app)
+            self.assertEqual(app._mini_style, "ring")
+            app._mini_style = "dashboard"
+            app._mini_translucent = True
+            config_store.save_config(app)
+            restored = _make_app(path)
+            config_store.load_config(restored)
+            self.assertEqual(restored._mini_style, "dashboard")
+            self.assertTrue(restored._mini_translucent and restored._transparent_mode)
+            self.assertEqual(restored._mini_size, (235, 52))
+
     def test_invalid_theme_id_falls_back_default(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "config.json")

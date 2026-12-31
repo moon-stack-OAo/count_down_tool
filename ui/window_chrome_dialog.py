@@ -1,11 +1,90 @@
 # -*- coding: utf-8 -*-
-"""对话框窗口辅助：原生边框 + Esc 关闭 + 居中/偏侧/置前。"""
+"""对话框标题栏、关闭、居中与置前。"""
 
 from __future__ import annotations
 
 import platform
 import tkinter as tk
 from typing import Callable
+
+from ui.design.themed import register_themed, themed_frame, themed_label
+
+
+def dialog_header(win, parent, app, title, on_close):
+    """共用无框标题栏；不允许中断的阶段隐藏关闭入口。"""
+    win.overrideredirect(True)
+    win.configure(bg=app.COLORS["bg"], highlightthickness=1,
+                  highlightbackground=app.COLORS["border_subtle"])
+    register_themed(win, bg="bg", highlightbackground="border_subtle")
+    header = themed_frame(parent, app, role="bg")
+    header.pack(fill="x")
+    heading = themed_label(header, app, title, bg_role="bg", font_size=14, bold=True)
+    heading.pack(side="left", fill="x", expand=True, pady=16)
+    close = themed_label(header, app, "×", bg_role="bg", fg_role="text_dim",
+                         font_size=15, cursor="hand2", padx=6)
+    if on_close:
+        close.pack(side="right")
+    close.bind("<Enter>", lambda e: close.config(fg=app.COLORS["error"]))
+    close.bind("<Leave>", lambda e: close.config(fg=app.COLORS["text_dim"]))
+
+    def dismiss(event=None):
+        if on_close:
+            on_close()
+        return "break"
+
+    close.bind("<Button-1>", dismiss)
+    win.protocol("WM_DELETE_WINDOW", dismiss)
+    win.bind("<Escape>", dismiss)
+    win.bind("<Alt-F4>", dismiss)
+    offset = (0, 0)
+
+    def start(e):
+        nonlocal offset
+        offset = e.x_root - win.winfo_x(), e.y_root - win.winfo_y()
+
+    def move(e):
+        win.geometry(f"+{e.x_root - offset[0]}+{e.y_root - offset[1]}")
+
+    for widget in (header, heading):
+        widget.bind("<ButtonPress-1>", start)
+        widget.bind("<B1-Motion>", move)
+    rule = tk.Frame(parent, height=1, bg=app.COLORS["border_subtle"])
+    register_themed(rule, bg="border_subtle")
+    rule.pack(fill="x")
+    return heading, close
+
+
+def dialog_body(app, title):
+    # Mini 重建时会销毁其子控件，弹窗统一挂到生命周期更长的根窗口。
+    win = tk.Toplevel(app.master)
+    win.withdraw()
+    win.title(title)
+    win.resizable(False, False)
+    body = themed_frame(win, app, role="bg")
+    body.pack(fill="both", expand=True, padx=24, pady=(0, 22))
+    return win, body
+
+
+def present_dialog(win, width=420, height=350):
+    win.update_idletasks()
+    center_dialog(win, max(width, win.winfo_reqwidth()), max(height, win.winfo_reqheight()))
+    win.attributes("-topmost", True)
+    win.deiconify()
+    win.lift()
+    win.focus_force()
+
+
+def action_button(parent, app, text, command, *, primary=False):
+    c = app.COLORS
+    bg, fg, hover = (("btn_primary", "btn_on_primary", "btn_primary_hover")
+                     if primary else ("chip", "text", "chip_hover"))
+    btn = tk.Button(parent, text=text, command=command, bg=c[bg], fg=c[fg],
+                    activebackground=c[hover], activeforeground=c[fg],
+                    disabledforeground=c["text_muted"], font=app._font("label", 10),
+                    padx=16, pady=6, relief="flat", bd=0, cursor="hand2",
+                    highlightthickness=0)
+    register_themed(btn, bg=bg, fg=fg, activebackground=hover, activeforeground=fg)
+    return btn
 
 
 def use_borderless_chrome(

@@ -31,6 +31,8 @@ class PersistedState:
     startup_mode: str = "remember"
     last_mode: str = "full"
     transparent_mode: bool = False
+    mini_style: str = "ring"
+    mini_translucent: bool = False
     mini_pos: Optional[Tuple[int, int]] = None
     mini_size: Optional[Tuple[int, int]] = None
     mini_text: Dict[str, Any] = field(default_factory=dict)

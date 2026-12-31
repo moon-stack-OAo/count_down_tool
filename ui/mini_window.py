@@ -7,19 +7,16 @@
 import logging
 import platform
 import tkinter as tk
-from datetime import datetime
 
 from app.timers import cancel_timer_attr
 from core.countdown_core import (
-    STATE_FINISHED,
     STATE_RUNNING,
-    mini_content_scale,
     normalize_mini_size,
     parse_mini_geometry,
     parse_mini_size,
-    should_update_mini_countdown,
 )
 from services.windows_native import MINI_WINDOW_TITLE, set_tool_window, start_native_window_drag
+from ui.mini_face import draw_face
 
 logger = logging.getLogger("count_down_tool")
 
@@ -127,37 +124,26 @@ def create_mini_window(app):
     _apply_mini_borderless(mini, system)
     # macOS 透明：-transparent + systemTransparent（底板透明、文字不透明、去阴影）
     # Windows 透明：-transparentcolor 专用稀有色键（勿用 title_bar，避免与字色/浅色主题冲突）
-    if app._transparent_mode and system == "Darwin":
+    if system == "Darwin":
         bg = "systemTransparent"
-    elif app._transparent_mode and system == "Windows":
+    elif system == "Windows":
         bg = _MINI_TRANSPARENT_KEY
     else:
         bg = app.COLORS["title_bar"]
     mini.configure(bg=bg)
-    if app._transparent_mode:
-        if system == "Windows":
-            mini.attributes("-transparentcolor", _MINI_TRANSPARENT_KEY)
-        elif system == "Darwin":
-            try:
-                mini.attributes("-transparent", True)
-            except tk.TclError:
-                # 旧 Tk 无 -transparent 时回退半透明
-                try:
-                    mini.attributes("-alpha", 0.3)
-                except tk.TclError:
-                    logger.debug("设置 Mini 透明失败", exc_info=True)
-                bg = app.COLORS["title_bar"]
-                mini.configure(bg=bg)
-    else:
+    # 实色与半透明也需要抠掉圆角外侧的背景。
+    if system == "Windows":
+        mini.attributes("-transparentcolor", _MINI_TRANSPARENT_KEY)
+    elif system == "Darwin":
         try:
-            if system == "Windows":
-                # 显式清色键，避免个别环境下重建后仍抠色
-                mini.attributes("-transparentcolor", "")
-            elif system == "Darwin":
-                mini.attributes("-transparent", False)
-            mini.attributes("-alpha", 1.0)
+            mini.attributes("-transparent", True)
         except tk.TclError:
-            pass
+            bg = app.COLORS["title_bar"]
+            mini.configure(bg=bg)
+            if app._transparent_mode:
+                mini.attributes("-alpha", .3)
+    if app._mini_translucent and not app._transparent_mode:
+        mini.attributes("-alpha", .82)
     # 透明属性变更后 mac 上可能丢 topmost，再设一次
     _ensure_mini_topmost(mini)
 
@@ -179,53 +165,13 @@ def create_mini_window(app):
     except tk.TclError:
         pass
 
-    if app._transparent_mode:
-        mini.configure(highlightthickness=0)
-    else:
-        mini.configure(highlightthickness=1, highlightbackground=app.COLORS["accent"])
-
-    main_frame = tk.Frame(mini, bg=bg)
-    main_frame.pack(fill=tk.BOTH, expand=True)
-
-    content_frame = tk.Frame(main_frame, bg=bg)
-    content_frame.pack(fill=tk.BOTH, expand=True)
-
-    clock_fg = app.mini_text_fg("clock")
-    left_stack = tk.Frame(content_frame, bg=bg)
-    left_stack.pack(side=tk.LEFT)
-
-    app.mini_time_label = tk.Label(
-        left_stack, text=datetime.now().strftime("%H:%M:%S"),
-        font=app.FONTS["mini_time"],
-        bg=bg, fg=clock_fg,
-    )
-    app.mini_time_label.pack(anchor=tk.W)
-
-    app.mini_target_label = tk.Label(
-        left_stack, text=_mini_target_text(app),
-        font=app.FONTS["mini_time"],
-        bg=bg, fg=clock_fg,
-    )
-    app.mini_target_label.pack(anchor=tk.W)
-
-    app.mini_left_stack = left_stack
-
-    app.mini_sep_label = tk.Label(
-        content_frame, text="│",
-        font=app.FONTS["mini_time"],
-        bg=bg, fg=app.COLORS["border"],
-    )
-    app.mini_sep_label.pack(side=tk.LEFT)
-
-    app.mini_countdown_label = tk.Label(
-        content_frame, text=app.countdown_text,
-        font=app.FONTS["mini_countdown"],
-        bg=bg, fg=app.mini_text_fg("countdown_running"),
-    )
-    app.mini_countdown_label.pack(side=tk.LEFT, expand=True)
-
-    btn_frame = tk.Frame(content_frame, bg=bg)
-    btn_frame.pack(side=tk.RIGHT)
+    app.mini_canvas = tk.Canvas(mini, bg=bg, highlightthickness=0, bd=0)
+    app.mini_canvas.pack(fill=tk.BOTH, expand=True)
+    bg = app.COLORS["title_bar"]
+    btn_frame = tk.Frame(mini, bg=bg)
+    app._mini_toggle = tk.Button(btn_frame, command=app.toggle_countdown, bd=0,
+                                 bg=app.COLORS["chip"], fg=app.COLORS["text"], cursor="hand2")
+    app._mini_toggle.pack(side=tk.LEFT, fill="y")
 
     expand_btn = tk.Label(
         btn_frame, text="↗", font=app._font("label", 10),
@@ -243,29 +189,38 @@ def create_mini_window(app):
     close_btn.bind("<Enter>", lambda e: close_btn.config(fg=app.COLORS["btn_hover_close"]))
     close_btn.bind("<Leave>", lambda e: close_btn.config(fg=app.COLORS["text_dim"]))
 
-    app.mini_main_frame = main_frame
-    app.mini_content_frame = content_frame
     app.mini_btn_frame = btn_frame
     app.mini_menu_btn = None
     app.mini_expand_btn = expand_btn
     app.mini_close_btn = close_btn
     app._mini_layout_scale = None
     app.mini_window = mini
+    app._mini_hover = False
     # 桌面小组件：不进任务栏 / Alt+Tab
     set_tool_window(mini)
     apply_mini_content_scale(app, win_w, win_h, force=True)
 
-    drag_widgets = (
-        mini, main_frame, content_frame, left_stack,
-        app.mini_time_label, app.mini_target_label,
-        app.mini_sep_label, app.mini_countdown_label,
-    )
-    for widget in drag_widgets:
-        widget.bind("<Button-1>", lambda e: mini_on_press(app, e))
-        widget.bind("<B1-Motion>", lambda e: mini_on_motion(app, e))
-        widget.bind("<ButtonRelease-1>", lambda e: mini_on_release(app, e))
-        widget.bind("<Motion>", lambda e: mini_on_hover(app, e))
-        widget.bind("<Leave>", lambda e: mini_on_leave(app, e))
+    # Toplevel 的绑定也会收到子控件事件，避免一次点击触发两次。
+    def on_press(event):
+        if event.widget not in (app._mini_toggle, expand_btn, close_btn, btn_frame):
+            mini_on_press(app, event)
+
+    def hover(active):
+        if app.mini_window is mini and active != app._mini_hover:
+            app._mini_hover = active
+            apply_mini_content_scale(app, force=True)
+
+    mini.bind("<Button-1>", on_press)
+    mini.bind("<B1-Motion>", lambda e: mini_on_motion(app, e))
+    mini.bind("<ButtonRelease-1>", lambda e: mini_on_release(app, e))
+    mini.bind("<Motion>", lambda e: mini_on_hover(app, e))
+    mini.bind("<Enter>", lambda e: hover(True) if e.widget is mini else None)
+    mini.bind("<Leave>", lambda e: hover(False) if e.widget is mini else None)
+    def expand(event):
+        app._switch_to_full()
+        return "break"
+
+    app.mini_canvas.bind("<Double-Button-1>", expand)
 
     # Mini 快捷键（需焦点在 Mini 上）；设置项请用托盘菜单
     mini.bind("<Escape>", lambda e: mini_close(app))
@@ -273,16 +228,11 @@ def create_mini_window(app):
     mini.bind("<M>", lambda e: app._switch_to_full())
     mini.bind("<t>", app._toggle_transparent_mode)
     mini.bind("<T>", app._toggle_transparent_mode)
-    for w in drag_widgets:
-        w.bind("<t>", app._toggle_transparent_mode)
-        w.bind("<T>", app._toggle_transparent_mode)
-        w.bind("<m>", lambda e: app._switch_to_full())
-        w.bind("<M>", lambda e: app._switch_to_full())
 
     # 布局后再强制尺寸/位置：overrideredirect 与透明属性后系统常重置到 0,0
     def _force_mini_place(event=None, w=win_w, h=win_h, px=x, py=y, win=mini):
         try:
-            if not win.winfo_exists():
+            if not win.winfo_exists() or app._mini_layout_scale != (w, h):
                 return
             _place_mini(win, w, h, px, py)
         except tk.TclError:
@@ -364,13 +314,8 @@ def destroy_mini_window(app, capture_size=True):
         except tk.TclError:
             logger.warning("销毁 Mini 窗口失败", exc_info=True)
         app.mini_window = None
-        app.mini_countdown_label = None
-        app.mini_time_label = None
-        app.mini_target_label = None
-        app.mini_left_stack = None
-        app.mini_sep_label = None
-        app.mini_main_frame = None
-        app.mini_content_frame = None
+        app._mini_toggle = None
+        app.mini_canvas = None
         app.mini_btn_frame = None
         app.mini_menu_btn = None
         app.mini_expand_btn = None
@@ -378,9 +323,6 @@ def destroy_mini_window(app, capture_size=True):
         app._mini_layout_scale = None
         app._resize_data = None
         app._mini_press = None
-        # 重建后需强制同步
-        app._mini_sync_cache = None
-        app._mini_clock_hms = None
 
 
 def apply_mini_content_scale(app, width=None, height=None, force=False):
@@ -397,54 +339,16 @@ def apply_mini_content_scale(app, width=None, height=None, force=False):
     except (tk.TclError, TypeError, ValueError):
         return
 
-    base_w, base_h = app.default_mini_size()
-    scale = mini_content_scale(width, height, base_w, base_h)
-    prev = getattr(app, "_mini_layout_scale", None)
-    if not force and prev is not None and abs(prev - scale) < 0.02:
+    if not force and app._mini_layout_scale == (width, height):
         return
-    app._mini_layout_scale = scale
-
-    system = platform.system()
-    base_pad_x, base_pad_y = (8, 5) if system == "Darwin" else (6, 4)
-    base_gap = 5 if system == "Darwin" else 4
-    base_btn = 16 if system == "Darwin" else 10
-
-    def _sz(base, floor=7):
-        return max(floor, int(round(base * scale)))
-
-    pad_x = _sz(base_pad_x, 2)
-    pad_y = _sz(base_pad_y, 2)
-    gap = _sz(base_gap, 2)
-    time_sz = _sz(app.FONTS["mini_time"][1], 7)
-    count_sz = _sz(app.FONTS["mini_countdown"][1], 10)
-    btn_sz = _sz(base_btn, 8)
-    sep_sz = max(time_sz, count_sz)
-
-    try:
-        if getattr(app, "mini_main_frame", None):
-            app.mini_main_frame.pack_configure(padx=pad_x, pady=pad_y)
-        if getattr(app, "mini_time_label", None):
-            app.mini_time_label.config(font=app._font("mini_time", time_sz, bold=True))
-        if getattr(app, "mini_target_label", None):
-            app.mini_target_label.config(
-                font=app._font("mini_time", time_sz, bold=True)
-            )
-        if getattr(app, "mini_sep_label", None):
-            app.mini_sep_label.config(font=app._font("mini_time", sep_sz, bold=True))
-            app.mini_sep_label.pack_configure(padx=gap)
-        if getattr(app, "mini_countdown_label", None):
-            app.mini_countdown_label.config(
-                font=app._font("mini_countdown", count_sz, bold=True)
-            )
-        if getattr(app, "mini_btn_frame", None):
-            app.mini_btn_frame.pack_configure(padx=(gap, 0))
-        if getattr(app, "mini_expand_btn", None):
-            app.mini_expand_btn.config(font=app._font("label", btn_sz))
-            app.mini_expand_btn.pack_configure(padx=(0, gap))
-        if getattr(app, "mini_close_btn", None):
-            app.mini_close_btn.config(font=app._font("label", btn_sz, bold=True))
-    except tk.TclError:
-        pass
+    app._mini_layout_scale = (width, height)
+    app.mini_btn_frame.place_forget()
+    if app._mini_hover:
+        scale = min(width / 235, height / 52)
+        for button in (app._mini_toggle, app.mini_expand_btn, app.mini_close_btn):
+            button.config(font=app._font("label", -round(15 * scale)), padx=2, pady=0)
+        app.mini_btn_frame.place(relx=.79, rely=.44, anchor="center")
+    sync_mini_state(app)
 
 
 def recreate_mini_window(app):
@@ -555,11 +459,8 @@ def mini_on_press(app, event):
         return
 
     app._resize_data = None
-    if platform.system() == "Windows":
-        start_native_window_drag(app.mini_window)
-    else:
-        app._drag_data["x"] = event.x
-        app._drag_data["y"] = event.y
+    app._drag_data["x"] = event.x
+    app._drag_data["y"] = event.y
 
 
 def mini_on_motion(app, event):
@@ -567,7 +468,14 @@ def mini_on_motion(app, event):
     if app._resize_data:
         _do_resize(app, event)
         return
+    press = getattr(app, "_mini_press", None)
+    if not press:
+        return
     if platform.system() == "Windows":
+        # 按下即启动原生拖动会吞掉单击释放和透明模式双击。
+        if max(abs(event.x_root - press["x_root"]), abs(event.y_root - press["y_root"])) > 5:
+            app._mini_press = None
+            start_native_window_drag(app.mini_window)
         return
     if app.mini_window:
         x = app.mini_window.winfo_x() + event.x - app._drag_data["x"]
@@ -649,21 +557,19 @@ def mini_on_release(app, event=None):
         not was_resize
         and press is not None
         and event is not None
-        and getattr(app, "mini_countdown_label", None) is not None
+        and getattr(app, "mini_canvas", None) is not None
     ):
         try:
             dx = abs(int(event.x_root) - int(press.get("x_root", 0)))
             dy = abs(int(event.y_root) - int(press.get("y_root", 0)))
             widget = press.get("widget")
-            if dx <= 5 and dy <= 5 and widget is app.mini_countdown_label:
-                if hasattr(app, "toggle_countdown"):
-                    app.toggle_countdown()
-                try:
-                    from services.tray import refresh_tray_menu
-
-                    refresh_tray_menu(app)
-                except (ImportError, AttributeError, RuntimeError, tk.TclError):
-                    pass
+            if (dx <= 5 and dy <= 5 and widget is app.mini_canvas
+                    and not getattr(app, "_transparent_mode", False)):
+                box = widget.bbox("digits")
+                if box and box[0] <= event.x <= box[2] and box[1] <= event.y <= box[3]:
+                    # 双击展开会销毁 Mini，取消尚未触发的单击。
+                    win = app.mini_window
+                    app.master.after(500, lambda: app.toggle_countdown() if app.mini_window is win else None)
         except (TypeError, ValueError, AttributeError, tk.TclError):
             logger.debug("Mini 单击 toggle 失败", exc_info=True)
     try:
@@ -735,6 +641,30 @@ def _capture_mini_geometry(app):
             app._mini_size = normalized
 
 
+def set_mini_size(app, width, height):
+    """直接调整当前窗口，完整模式下则保存到下一次打开 Mini。"""
+    win = app.mini_window
+    if win:
+        _remember_mini_pos(app)
+        if app._mini_pos is None:
+            app._mini_pos = (win.winfo_x(), win.winfo_y())
+    if app._mini_pos:
+        x, y = app._mini_pos
+        sw, sh = app.master.winfo_screenwidth(), app.master.winfo_screenheight()
+        # 主屏右下角放大时防止越界；不把副屏坐标拉回主屏。
+        if 0 <= x < sw and 0 <= y < sh:
+            if x + width > sw:
+                x = max(0, sw - width - app.MINI_MARGIN_RIGHT)
+            if y + height > sh:
+                y = max(0, sh - height - app.MINI_MARGIN_BOTTOM)
+        app._mini_pos = (x, y)
+    app._mini_size = (width, height)
+    if win:
+        _place_mini(win, width, height, *app._mini_pos)
+        apply_mini_content_scale(app, width, height)
+    app._save_config()
+
+
 def reset_mini_size(app):
     """恢复平台默认 Mini 尺寸并重建窗口。"""
     app._mini_size = None
@@ -793,103 +723,9 @@ def mini_close(app):
         app._switch_to_full()
 
 
-def _countdown_color_role(state: str) -> str:
-    """状态 → Mini 倒计时字色角色。"""
-    if state == STATE_RUNNING:
-        return "countdown_running"
-    if state == STATE_FINISHED:
-        return "countdown_finished"
-    return "countdown_paused"
-
-
-def _mini_target_text(app) -> str:
-    """Mini 目标时间文案：有目标则 HH:MM:SS，否则占位。"""
-    target = getattr(app, "target_time", None)
-    if target is None:
-        return "--:--:--"
-    try:
-        return target.strftime("%H:%M:%S")
-    except (AttributeError, TypeError, ValueError):
-        return "--:--:--"
-
-
 def sync_mini_state(app):
-    """同步 mini 窗口的状态显示（变更检测，避免每秒无意义 configure）。"""
-    mini = getattr(app, "mini_window", None)
-    if not mini:
+    """计时、换色和缩放共用刷新入口。"""
+    if not app.mini_window or not app._mini_layout_scale:
         return
-    try:
-        if not mini.winfo_exists():
-            return
-    except tk.TclError:
-        return
-
-    text = app.countdown_text
-    state = app._state
-    target_text = _mini_target_text(app)
-    role = _countdown_color_role(state)
-    try:
-        countdown_fg = app.mini_text_fg(role)
-        clock_fg = app.mini_text_fg("clock")
-    except (AttributeError, TypeError, KeyError, tk.TclError):
-        countdown_fg = None
-        clock_fg = None
-
-    # 缓存：(text, state, countdown_fg, clock_fg, target_text)
-    prev_full = getattr(app, "_mini_sync_cache", None)
-    prev_ts = None
-    if isinstance(prev_full, tuple) and len(prev_full) >= 2:
-        prev_ts = (prev_full[0], prev_full[1])
-
-    need_countdown = should_update_mini_countdown(prev_ts, text, state)
-    # 同 state 下改字色（设置页）也需刷新
-    if (
-        not need_countdown
-        and (
-            prev_full is None
-            or len(prev_full) < 3
-            or prev_full[2] != countdown_fg
-        )
-    ):
-        need_countdown = True
-    need_clock_fg = (
-        prev_full is None
-        or len(prev_full) < 4
-        or prev_full[3] != clock_fg
-    )
-    need_target = (
-        prev_full is None
-        or len(prev_full) < 5
-        or prev_full[4] != target_text
-    )
-
-    if need_countdown and getattr(app, "mini_countdown_label", None):
-        try:
-            kw = {"text": text}
-            if countdown_fg is not None:
-                kw["fg"] = countdown_fg
-            app.mini_countdown_label.config(**kw)
-        except tk.TclError:
-            pass
-
-    if need_clock_fg and getattr(app, "mini_time_label", None):
-        try:
-            if clock_fg is not None:
-                app.mini_time_label.config(fg=clock_fg)
-        except tk.TclError:
-            pass
-
-    if (need_target or need_clock_fg) and getattr(app, "mini_target_label", None):
-        try:
-            kw = {}
-            if need_target:
-                kw["text"] = target_text
-            if need_clock_fg and clock_fg is not None:
-                kw["fg"] = clock_fg
-            if kw:
-                app.mini_target_label.config(**kw)
-        except tk.TclError:
-            pass
-
-    if need_countdown or need_clock_fg or need_target:
-        app._mini_sync_cache = (text, state, countdown_fg, clock_fg, target_text)
+    app._mini_toggle.config(text="Ⅱ" if app._state == STATE_RUNNING else "▶")
+    draw_face(app.mini_canvas, app, *app._mini_layout_scale, hover=app._mini_hover)

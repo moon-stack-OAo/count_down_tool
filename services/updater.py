@@ -6,6 +6,7 @@ UI 仅经 app.ui_actions，本模块不 import ui。
 
 from __future__ import annotations
 
+import http.client
 import logging
 import os
 import threading
@@ -17,6 +18,8 @@ from typing import Callable, Optional
 
 from core import update as core_update
 from core.countdown_core import APP_NAME, __version__
+from core.update_impl.checksum import UpdateChecksumMismatch
+from core.update_impl.download import _should_retry
 
 logger = logging.getLogger("count_down_tool.updater")
 
@@ -418,6 +421,25 @@ def _notify_update_busy(app) -> None:
         logger.debug("更新忙碌提示失败", exc_info=True)
 
 
+def _show_download_failure(app, result, error, retry):
+    if isinstance(error, core_update.MissingUpdateSha256Error):
+        kind = "missing"
+    elif isinstance(error, UpdateChecksumMismatch):
+        kind = "checksum"
+    elif _should_retry(error):
+        kind = "network"
+    else:
+        kind = "other"
+
+    def accept():
+        if kind == "network":
+            retry(app, result)
+        else:
+            _open_release_in_browser(result)
+
+    _ui(app).show_update_failure(app, kind, str(error), accept)
+
+
 def _start_windows_install(app, result: core_update.UpdateCheckResult) -> None:
     global _DOWNLOAD_CANCEL
     if not result.asset_url:
@@ -438,16 +460,16 @@ def _start_windows_install(app, result: core_update.UpdateCheckResult) -> None:
     progress_win = ui.show_update_progress(
         app,
         "正在下载更新",
-        "下载完成后将自动安装并重启，请稍候…",
+        "校验通过后将自动安装并重启。",
+        package=f"{APP_NAME}  {result.latest_version}    /    Windows",
         on_cancel=_request_download_cancel,
         allow_cancel=True,
     )
     progress_cb = _make_throttled_progress(app, progress_win, ui.update_progress)
 
     def worker():
-        err: Optional[str] = None
+        err = None
         cancelled = False
-        missing_sha = False
         try:
             # 无有效 SHA256：禁止应用内下载与覆盖安装目录
             expected_sha = core_update.require_expected_sha256(
@@ -477,36 +499,24 @@ def _start_windows_install(app, result: core_update.UpdateCheckResult) -> None:
             core_update.apply_windows_update_from_zip(zip_path)
         except core_update.MissingUpdateSha256Error as exc:
             logger.warning("Windows 更新因缺少 SHA256 已阻断: %s", exc)
-            missing_sha = True
-            err = str(exc)
+            err = exc
         except core_update.DownloadCancelled as exc:
             logger.info("Windows 更新下载已取消: %s", exc)
             cancelled = True
-            err = str(exc)
-        except (OSError, RuntimeError, ValueError, TypeError) as exc:
+        except (OSError, RuntimeError, ValueError, TypeError, http.client.HTTPException) as exc:
             logger.exception("Windows 自动更新失败")
-            err = str(exc)
+            err = exc
 
         def done():
             # 成功退出前也释放标志（进程将结束；失败/取消路径需允许重试）
-            if err:
+            if err or cancelled:
                 _end_update()
             ui.close_progress(progress_win)
             if cancelled:
                 return
             if err:
-                page = _release_page_url(result)
-                if missing_sha:
-                    ui.show_error(
-                        app,
-                        f"{err}\n\n将打开发布页供手动下载：\n{page}",
-                    )
-                    _open_release_in_browser(result)
-                else:
-                    ui.show_error(
-                        app,
-                        f"更新失败：\n{err}\n\n可手动下载：\n{page}",
-                    )
+                if not cancel_event.is_set():
+                    _show_download_failure(app, result, err, _start_windows_install)
                 return
             # 成功启动替换脚本，退出应用
             try:
@@ -549,15 +559,15 @@ def _start_mac_download(app, result: core_update.UpdateCheckResult) -> None:
         app,
         "正在下载更新包",
         "将保存到「下载」文件夹，完成后可手动替换 App。",
+        package=f"{APP_NAME}  {result.latest_version}    /    macOS",
         on_cancel=_request_download_cancel,
         allow_cancel=True,
     )
     progress_cb = _make_throttled_progress(app, progress_win, ui.update_progress)
 
     def worker():
-        err: Optional[str] = None
+        err = None
         cancelled = False
-        missing_sha = False
         dest = ""
         try:
             # 无有效 SHA256：禁止应用内静默下载
@@ -579,15 +589,13 @@ def _start_mac_download(app, result: core_update.UpdateCheckResult) -> None:
             )
         except core_update.MissingUpdateSha256Error as exc:
             logger.warning("macOS 下载因缺少 SHA256 已阻断: %s", exc)
-            missing_sha = True
-            err = str(exc)
+            err = exc
         except core_update.DownloadCancelled as exc:
             logger.info("macOS 更新下载已取消: %s", exc)
             cancelled = True
-            err = str(exc)
-        except (OSError, RuntimeError, ValueError, TypeError) as exc:
+        except (OSError, RuntimeError, ValueError, TypeError, http.client.HTTPException) as exc:
             logger.exception("macOS 下载更新失败")
-            err = str(exc)
+            err = exc
 
         def done():
             _end_update()
@@ -595,18 +603,8 @@ def _start_mac_download(app, result: core_update.UpdateCheckResult) -> None:
             if cancelled:
                 return
             if err:
-                page = _release_page_url(result)
-                if missing_sha:
-                    ui.show_error(
-                        app,
-                        f"{err}\n\n将打开发布页供手动下载：\n{page}",
-                    )
-                    _open_release_in_browser(result)
-                else:
-                    ui.show_error(
-                        app,
-                        f"下载失败：\n{err}\n\n可手动打开：\n{page}",
-                    )
+                if not cancel_event.is_set():
+                    _show_download_failure(app, result, err, _start_mac_download)
                 return
             ui.show_info(
                 app,

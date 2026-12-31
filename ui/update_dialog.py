@@ -1,429 +1,161 @@
-# -*- coding: utf-8 -*-
-"""产品化更新对话框：发现更新 / 下载进度 / 轻量提示。"""
+"""更新提示、下载进度及失败后的可选操作。"""
 
-from __future__ import annotations
-
-import logging
-import platform
 import tkinter as tk
-from tkinter import ttk
-from typing import Callable, Optional
 
-from core.countdown_core import APP_NAME
-from ui.design.tokens import (
-    FONT_BODY,
-    FONT_CAPTION,
-    FONT_ICON,
-    FONT_TITLE,
-    SPACE_LG,
-    SPACE_MD,
-    SPACE_SM,
-    SPACE_XS,
-    UPDATE_DIALOG_MIN_HEIGHT,
-    UPDATE_DIALOG_WIDTH,
-)
-from ui.time_picker import _activate_picker, _picker_parent
-from ui.window_chrome_dialog import center_dialog_later
-
-logger = logging.getLogger("count_down_tool")
-
-# 主操作：install | download_only | browser | ignore | later
-ActionCb = Optional[Callable[[str], None]]
+from core import update
+from ui.window_chrome_dialog import action_button, dialog_body, dialog_header, present_dialog
 
 
-def show_update_available(app, result, notes: str, on_action: ActionCb = None) -> None:
-    """显示「发现新版本」对话框。
-
-    on_action(action)：accept 后由 updater 处理 install/download/browser；
-    action 为 ignore / later 时 updater 侧做对应处理。
-    """
-    parent = _picker_parent(app)
+def _label(parent, app, text, role="text_dim", size=10, *, digits=False):
     c = app.COLORS
-    ver = getattr(result, "latest_version", "") or "—"
-    cur = getattr(result, "current_version", "") or "—"
-    pk = getattr(result, "platform_key", "") or ""
+    return tk.Label(parent, text=text, fg=c[role], bg=c["bg"], anchor="w",
+                    justify="left", wraplength=370,
+                    font=app._font("time" if digits else "label", size))
 
-    # 主按钮文案
-    if pk == "windows" and getattr(result, "asset_url", None):
-        from core import update as core_update
 
-        if core_update.is_frozen_app():
-            primary_text = "安装并重启"
-            primary_action = "install"
-        else:
-            primary_text = "打开下载页"
-            primary_action = "browser"
-    elif pk == "darwin" and getattr(result, "asset_url", None):
-        primary_text = "下载安装包"
-        primary_action = "download_only"
-    else:
-        primary_text = "打开网页"
-        primary_action = "browser"
+def show_update_available(app, result, notes, on_action=None):
+    c = app.COLORS
+    title = "发现新版本"
+    win, body = dialog_body(app, title)
+    action, caption = "browser", "打开发布页"
+    if result.asset_url:
+        if result.platform_key == "windows" and update.is_frozen_app():
+            action, caption = "install", "下载并安装"
+        elif result.platform_key == "darwin":
+            action, caption = "download_only", "下载安装包"
 
-    win = tk.Toplevel(parent)
-    win.title(f"{APP_NAME} · 发现更新")
-    win.configure(bg=c["bg"])
-    win.resizable(False, False)
-    try:
-        win.attributes("-topmost", True)
-    except tk.TclError:
-        pass
-    try:
-        if parent is not app.master or parent.winfo_viewable():
-            win.transient(parent)
-    except tk.TclError:
-        pass
-
-    closed = {"done": False}
-
-    def _finish(action: str):
-        if closed["done"]:
-            return
-        closed["done"] = True
-        try:
+    def finish(choice):
+        if win.winfo_exists():
             win.destroy()
-        except tk.TclError:
-            pass
-        if on_action:
-            try:
-                on_action(action)
-            except (tk.TclError, AttributeError, RuntimeError, OSError, TypeError, ValueError):
-                logger.exception("更新对话框回调失败")
+            if on_action:
+                on_action(choice)
+            settings = getattr(app, "_settings_window", None)
+            if settings and settings.winfo_exists():
+                settings._settings_refresh()
 
-    win.protocol("WM_DELETE_WINDOW", lambda: _finish("later"))
-    try:
-        win.bind("<Escape>", lambda e: _finish("later"))
-    except tk.TclError:
-        pass
-
-    shell = tk.Frame(win, bg=c["bg"], padx=SPACE_LG, pady=SPACE_LG)
-    shell.pack(fill=tk.BOTH, expand=True)
-
-    tk.Label(
-        shell,
-        text="发现新版本",
-        font=app._font("button", FONT_TITLE, bold=True),
-        bg=c["bg"],
-        fg=c["text"],
-    ).pack(anchor="w")
-    tk.Label(
-        shell,
-        text=f"{ver}  ←  当前 {cur}",
-        font=app._font("label", FONT_BODY),
-        bg=c["bg"],
-        fg=c["accent_glow"],
-    ).pack(anchor="w", pady=(SPACE_XS, SPACE_MD))
-    tk.Frame(shell, bg=c["accent"], height=2).pack(fill=tk.X, pady=(0, SPACE_MD))
-
-    # 发布说明卡片
-    notes_card = tk.Frame(
-        shell,
-        bg=c["card"],
-        highlightbackground=c["border"],
-        highlightthickness=1,
-        padx=SPACE_MD,
-        pady=SPACE_MD,
-    )
-    notes_card.pack(fill=tk.BOTH, expand=True)
-
-    tk.Label(
-        notes_card,
-        text="更新说明",
-        font=app._font("label", FONT_CAPTION),
-        bg=c["card"],
-        fg=c["text_muted"],
-        anchor="w",
-    ).pack(fill=tk.X)
-
-    notes_text = (notes or "").strip() or "（无发布说明）"
-    # Text 便于长文滚动
-    text = tk.Text(
-        notes_card,
-        height=8,
-        wrap=tk.WORD,
-        font=app._font("label", FONT_CAPTION),
-        bg=c["input_bg"],
-        fg=c["text"],
-        insertbackground=c["accent"],
-        relief=tk.FLAT,
-        bd=0,
-        padx=SPACE_SM,
-        pady=SPACE_SM,
-        highlightthickness=1,
-        highlightbackground=c["border"],
-    )
-    text.pack(fill=tk.BOTH, expand=True, pady=(SPACE_XS, 0))
-    text.insert("1.0", notes_text)
-    text.configure(state=tk.DISABLED)
-
-    footer = tk.Frame(shell, bg=c["bg"])
-    footer.pack(fill=tk.X, pady=(SPACE_LG, 0))
-
-    _pill(
-        footer,
-        "忽略此版本",
-        app=app,
-        c=c,
-        primary=False,
-        command=lambda: _finish("ignore"),
-    ).pack(side=tk.LEFT)
-
-    _pill(
-        footer,
-        "稍后",
-        app=app,
-        c=c,
-        primary=False,
-        command=lambda: _finish("later"),
-    ).pack(side=tk.RIGHT)
-
-    _pill(
-        footer,
-        primary_text,
-        app=app,
-        c=c,
-        primary=True,
-        command=lambda: _finish(primary_action),
-    ).pack(side=tk.RIGHT, padx=(0, SPACE_SM))
-
-    win.update_idletasks()
-    w = max(UPDATE_DIALOG_WIDTH, win.winfo_reqwidth() + 24)
-    h = max(UPDATE_DIALOG_MIN_HEIGHT, win.winfo_reqheight() + 16)
-    if platform.system() == "Windows":
-        h += 28
-        w += 12
-    _center(win, w, h)
-    _activate_picker(win)
-
-
-def show_update_progress(
-    app,
-    title: str,
-    message: str = "",
-    *,
-    on_cancel: Optional[Callable[[], None]] = None,
-    allow_cancel: bool = False,
-) -> tk.Toplevel:
-    """显示下载/安装进度窗。返回 window，附带 progressbar 与 message_label。
-
-    allow_cancel=True 时允许关窗/取消按钮触发 on_cancel（下载中断）。
-    """
-    parent = _picker_parent(app)
-    c = app.COLORS
-    win = tk.Toplevel(parent)
-    win.title(f"{APP_NAME} · {title}")
-    win.configure(bg=c["bg"])
-    win.resizable(False, False)
-    try:
-        win.attributes("-topmost", True)
-    except tk.TclError:
-        pass
-    try:
-        if parent is not app.master or parent.winfo_viewable():
-            win.transient(parent)
-    except tk.TclError:
-        pass
-
-    cancelled = {"done": False}
-
-    def _do_cancel():
-        if cancelled["done"]:
-            return
-        cancelled["done"] = True
-        if on_cancel:
-            try:
-                on_cancel()
-            except (tk.TclError, AttributeError, RuntimeError, OSError, TypeError, ValueError):
-                logger.exception("更新进度取消回调失败")
-        # 关闭由 updater 在 worker 结束后 close_progress；此处仅请求取消
-        try:
-            msg = getattr(win, "_progress_msg", None)
-            if msg is not None:
-                msg.config(text="正在取消下载…")
-        except tk.TclError:
-            pass
-
-    if allow_cancel:
-        win.protocol("WM_DELETE_WINDOW", _do_cancel)
-        try:
-            win.bind("<Escape>", lambda e: _do_cancel())
-        except tk.TclError:
-            pass
-    else:
-        # 下载中禁止关窗误操作（× / Esc / 协议均 no-op）
-        win.protocol("WM_DELETE_WINDOW", lambda: None)
-        try:
-            win.bind("<Escape>", lambda e: "break")
-        except tk.TclError:
-            pass
-
-    shell = tk.Frame(win, bg=c["bg"], padx=SPACE_LG, pady=SPACE_LG)
-    shell.pack(fill=tk.BOTH, expand=True)
-
-    tk.Label(
-        shell,
-        text=title,
-        font=app._font("button", FONT_ICON, bold=True),
-        bg=c["bg"],
-        fg=c["text"],
-    ).pack(anchor="w")
-
-    msg_lbl = tk.Label(
-        shell,
-        text=message or "请稍候…",
-        font=app._font("label", FONT_CAPTION),
-        bg=c["bg"],
-        fg=c["text_muted"],
-        wraplength=UPDATE_DIALOG_WIDTH - 48,
-        justify=tk.LEFT,
-        anchor="w",
-    )
-    msg_lbl.pack(anchor="w", pady=(SPACE_SM, SPACE_MD))
-
-    # ttk Progressbar：先 indeterminate，有 total 后切 determinate
-    style = ttk.Style(win)
-    try:
-        style.theme_use("clam")
-        style.configure(
-            "Update.Horizontal.TProgressbar",
-            troughcolor=c["input_bg"],
-            background=c["accent"],
-            bordercolor=c["border"],
-            lightcolor=c["accent"],
-            darkcolor=c["accent"],
-        )
-    except tk.TclError:
-        pass
-
-    bar = ttk.Progressbar(
-        shell,
-        orient=tk.HORIZONTAL,
-        length=UPDATE_DIALOG_WIDTH - 48,
-        mode="indeterminate",
-        style="Update.Horizontal.TProgressbar",
-        maximum=100,
-    )
-    bar.pack(fill=tk.X, pady=(0, SPACE_SM))
-    try:
-        bar.start(12)
-    except tk.TclError:
-        pass
-
-    pct_lbl = tk.Label(
-        shell,
-        text="",
-        font=app._font("label", FONT_CAPTION),
-        bg=c["bg"],
-        fg=c["text_dim"],
-        anchor="e",
-    )
-    pct_lbl.pack(fill=tk.X)
-
-    if allow_cancel:
-        btn_row = tk.Frame(shell, bg=c["bg"])
-        btn_row.pack(fill=tk.X, pady=(SPACE_MD, 0))
-        _pill(
-            btn_row,
-            "取消",
-            app=app,
-            c=c,
-            primary=False,
-            command=_do_cancel,
-        ).pack(side=tk.RIGHT)
-
-    win._progress_bar = bar  # type: ignore[attr-defined]
-    win._progress_msg = msg_lbl  # type: ignore[attr-defined]
-    win._progress_pct = pct_lbl  # type: ignore[attr-defined]
-    win._progress_mode = "indeterminate"  # type: ignore[attr-defined]
-    win._progress_cancel = _do_cancel  # type: ignore[attr-defined]
-
-    win.update_idletasks()
-    w = UPDATE_DIALOG_WIDTH
-    min_h = 140
-    if allow_cancel:
-        min_h += 36
-    h = max(min_h, win.winfo_reqheight() + 24)
-    if platform.system() == "Windows":
-        h += 28
-        w += 12
-    _center(win, w, h)
-    _activate_picker(win)
+    dialog_header(win, body, app, title, lambda: finish("later"))
+    versions = f"{result.current_version}   →   {result.latest_version}"
+    _label(body, app, versions, "accent_glow", 17, digits=True).pack(anchor="w", pady=16)
+    _label(body, app, "更新说明", "text").pack(anchor="w")
+    text = tk.Text(body, width=36, height=4, wrap="word", bd=0, highlightthickness=0,
+                   font=app._font("label", 10), bg=c["bg"], fg=c["text_dim"], spacing3=4)
+    text.pack(fill="both", expand=True, pady=10)
+    text.insert("1.0", (notes or "").strip() or "暂无更新说明")
+    text.configure(state="disabled")
+    if action == "install":
+        _label(body, app, "安装时应用会退出，当前倒计时将停止。", "warning").pack(anchor="w")
+    footer = tk.Frame(body, bg=c["bg"])
+    footer.pack(fill="x", pady=(18, 0))
+    ignore = action_button(footer, app, "忽略此版本", lambda: finish("ignore"))
+    ignore.config(bg=c["bg"], fg=c["text_muted"], padx=0)
+    ignore.pack(side="left")
+    action_button(footer, app, caption, lambda: finish(action), primary=True).pack(side="right")
+    action_button(footer, app, "稍后", lambda: finish("later")).pack(side="right", padx=10)
+    present_dialog(win)
     return win
 
 
-def update_progress(win, received: int, total: int) -> None:
-    """更新进度条（须在主线程调用）。"""
-    if win is None:
-        return
-    try:
-        if not win.winfo_exists():
+def show_update_progress(app, title, message="", *, on_cancel=None, allow_cancel=False,
+                         package=""):
+    win, body = dialog_body(app, title)
+    c = app.COLORS
+    win._cancelled = False
+    win._pulse = None
+
+    def cancel():
+        if not allow_cancel or win._cancelled:
             return
-    except tk.TclError:
+        win._cancelled = True
+        stop_pulse()
+        heading.config(text="正在取消下载")
+        close.pack_forget()
+        win._progress_msg.config(text="正在清理临时文件，请稍候。")
+        win._progress_pct.config(fg=c["text_muted"])
+        win._progress_bar.config(bg=c["text_muted"])
+        button.config(text="正在取消…", state="disabled", cursor="arrow")
+        if on_cancel:
+            on_cancel()
+
+    heading, close = dialog_header(win, body, app, title, cancel if allow_cancel else None)
+    _label(body, app, package or "软件更新").pack(anchor="w", pady=(24, 22))
+    row = tk.Frame(body, bg=c["bg"])
+    row.pack(fill="x")
+    win._progress_pct = _label(row, app, "—", "text", 28, digits=True)
+    win._progress_pct.pack(side="left")
+    win._size = _label(row, app, "", digits=True)
+    win._size.pack(side="right")
+    track = tk.Frame(body, bg=c["chip"], height=6)
+    track.pack(fill="x", pady=18)
+    win._progress_bar = tk.Frame(track, bg=c["btn_primary"])
+    win._progress_msg = _label(body, app, message or "请稍候…")
+    win._progress_msg.pack(anchor="w")
+    if allow_cancel:
+        button = action_button(body, app, "取消下载", cancel)
+        button.pack(side="bottom", anchor="e", pady=(24, 0))
+
+    def pulse(step=0):
+        win._progress_bar.place(relx=abs(step % 60 - 30) / 40, relwidth=.25, relheight=1)
+        win._pulse = win.after(35, pulse, step+1)
+
+    def stop_pulse():
+        if win._pulse:
+            win.after_cancel(win._pulse)
+            win._pulse = None
+
+    win._progress_cancel = cancel
+    win._stop_pulse = stop_pulse
+    pulse()
+    present_dialog(win)
+    return win
+
+
+def update_progress(win, received, total):
+    if not win or not win.winfo_exists() or win._cancelled:
         return
-
-    bar = getattr(win, "_progress_bar", None)
-    pct_lbl = getattr(win, "_progress_pct", None)
-    if bar is None:
-        return
-
-    try:
-        if total and total > 0:
-            if getattr(win, "_progress_mode", "") != "determinate":
-                try:
-                    bar.stop()
-                except tk.TclError:
-                    pass
-                bar.configure(mode="determinate", maximum=100)
-                win._progress_mode = "determinate"  # type: ignore[attr-defined]
-            ratio = min(100.0, max(0.0, (received / float(total)) * 100.0))
-            bar["value"] = ratio
-            if pct_lbl is not None:
-                mb_r = received / (1024 * 1024)
-                mb_t = total / (1024 * 1024)
-                pct_lbl.config(text=f"{mb_r:.1f} / {mb_t:.1f} MB  ({ratio:.0f}%)")
-        else:
-            if pct_lbl is not None and received > 0:
-                mb_r = received / (1024 * 1024)
-                pct_lbl.config(text=f"已下载 {mb_r:.1f} MB")
-    except tk.TclError:
-        pass
-
-
-def close_progress(win) -> None:
-    """关闭进度窗。"""
-    if win is None:
-        return
-    try:
-        bar = getattr(win, "_progress_bar", None)
-        if bar is not None:
-            try:
-                bar.stop()
-            except tk.TclError:
-                pass
-        if win.winfo_exists():
-            win.destroy()
-    except tk.TclError:
-        pass
-
-
-def show_update_message(app, kind: str, message: str, title: str = "") -> None:
-    """主题化轻量提示：委托统一 app_dialogs。"""
-    from ui.app_dialogs import show_error, show_info
-
-    kind = (kind or "info").lower()
-    if kind == "error":
-        show_error(app, message, title=title or "出错了")
+    mb = max(0, received) / (1024 * 1024)
+    if total and total > 0:
+        win._stop_pulse()
+        ratio = max(0, min(1, received / total))
+        win._progress_bar.place(relx=0, relwidth=ratio, relheight=1)
+        win._progress_pct.config(text=f"{ratio:.0%}")
+        win._size.config(text=f"{mb:.1f} / {total / 1048576:.1f} MB")
     else:
-        show_info(app, message, title=title or "提示")
+        win._size.config(text=f"已下载 {mb:.1f} MB")
 
 
-def _pill(parent, text, *, app, c, primary=True, command=None):
-    """兼容旧调用：委托统一 make_pill。"""
-    from ui.widgets import make_pill
+def close_progress(win):
+    if win and win.winfo_exists():
+        win._stop_pulse()
+        win.destroy()
 
-    return make_pill(parent, text, app=app, c=c, primary=primary, command=command)
 
+def show_update_failure(app, kind, detail, on_action):
+    """缺失校验信息或校验失败时，唯一外部操作为查看发布页。"""
+    title, reason, explanation = {
+        "missing": ("请手动下载", "缺少有效的 SHA256 校验值",
+                    "无法验证更新包，已停用应用内下载。\n请前往 GitHub 发布页查看版本信息。"),
+        "checksum": ("更新包校验失败", "SHA256 校验值不匹配",
+                     "更新包与发布信息不一致，已停止安装。\n当前版本未更改，请到发布页核对文件。"),
+        "network": ("下载中断", "未能完成下载", "请检查网络连接后重试。"),
+        "other": ("更新失败", "无法完成更新", "请查看错误信息，或前往发布页手动下载。"),
+    }[kind]
+    win, body = dialog_body(app, title)
+    dialog_header(win, body, app, title, win.destroy)
+    warning = _label(body, app, reason, "error" if kind in ("checksum", "other") else "warning", 12)
+    warning.config(bg=app.COLORS["card"], padx=14, pady=16)
+    warning.pack(fill="x", pady=22)
+    if kind in ("network", "other"):
+        explanation = f"{detail[:180]}\n{explanation}"
+    _label(body, app, explanation).pack(anchor="w")
+    footer = tk.Frame(body, bg=app.COLORS["bg"])
+    footer.pack(side="bottom", fill="x", pady=(24, 0))
 
-def _center(win, w: int, h: int) -> None:
-    """居中到工作区。"""
-    center_dialog_later(win, int(w), int(h))
+    def accept():
+        win.destroy()
+        on_action()
+
+    caption = "重新下载" if kind == "network" else "打开发布页"
+    action_button(footer, app, caption, accept, primary=True).pack(side="right")
+    action_button(footer, app, "关闭", win.destroy).pack(side="right", padx=10)
+    present_dialog(win)
+    return win

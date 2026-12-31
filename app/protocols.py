@@ -28,6 +28,8 @@ class ConfigHost(Protocol):
     _startup_mode: str
     _last_mode: str
     _transparent_mode: bool
+    _mini_style: str
+    _mini_translucent: bool
     _mini_pos: Optional[Tuple[int, int]]
     _mini_size: Optional[Tuple[int, int]]
     _mini_text: Dict[str, Any]

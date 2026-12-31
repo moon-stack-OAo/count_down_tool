@@ -69,10 +69,7 @@ def _restore_runtime_ui(app, *, saved_h, saved_m, saved_s, saved_countdown, save
                 )
         except tk.TclError:
             pass
-    try:
-        app._on_time_changed()
-    except (tk.TclError, AttributeError, TypeError, ValueError):
-        logger.debug("主题切换后刷新目标时间失败", exc_info=True)
+    # 换肤时保留预设时长、班次和暂停目标；布局刷新会同步目标文案。
 
     if hasattr(app, "_apply_primary_button_style"):
         app._apply_primary_button_style()
@@ -94,6 +91,8 @@ def _rebuild_full_ui(app, *, was_mini, saved_h, saved_m, saved_s, saved_countdow
     if was_mini:
         app._destroy_mini_window()
     for child in list(app.master.winfo_children()):
+        if isinstance(child, tk.Toplevel):
+            continue
         try:
             child.destroy()
         except tk.TclError:

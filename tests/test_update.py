@@ -459,6 +459,18 @@ class TestDownloadFile(unittest.TestCase):
                     )
             self.assertFalse(os.path.isfile(dest))
 
+    def test_cancel_preserves_existing_download(self):
+        cancel = threading.Event()
+        cancel.set()
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = os.path.join(tmp, "old.zip")
+            with open(dest, "wb") as f:
+                f.write(b"previous")
+            with self.assertRaises(DownloadCancelled):
+                download_file(_ALLOWED_DL, dest, cancel_event=cancel)
+            with open(dest, "rb") as f:
+                self.assertEqual(f.read(), b"previous")
+
     def test_download_cancel_before_start(self):
         cancel_event = threading.Event()
         cancel_event.set()
@@ -599,14 +611,36 @@ class TestInAppUpdateRequiresSha256(unittest.TestCase):
                 start=lambda: target() if target else None
             )
             upd._start_windows_install(app, result)
+            wb.open.assert_not_called()
+            ui.show_update_failure.assert_called_once()
+            _, kind, reason, accept = ui.show_update_failure.call_args.args
+            self.assertEqual(kind, "missing")
+            self.assertIn("SHA256", reason)
+            accept()
+            wb.open.assert_called_once()
         dl.assert_not_called()
         apply_fn.assert_not_called()
-        ui.show_error.assert_called()
-        wb.open.assert_called()
-        self.assertIn(
-            "SHA256",
-            str(ui.show_error.call_args[0][1]) if ui.show_error.call_args else "",
-        )
+
+    def test_retry_only_for_network_failure(self):
+        from core.update_impl.checksum import UpdateChecksumMismatch
+        from services import updater as upd
+
+        app = mock.MagicMock()
+        ui = self._attach_ui_actions(app)
+        result = self._make_result()
+        retry = mock.Mock()
+        with mock.patch.object(upd, "_open_release_in_browser") as browser:
+            upd._show_download_failure(app, result, UpdateChecksumMismatch("bad"), retry)
+            _, kind, _, accept = ui.show_update_failure.call_args.args
+            self.assertEqual(kind, "checksum")
+            accept()
+            browser.assert_called_once_with(result)
+            retry.assert_not_called()
+            upd._show_download_failure(app, result, TimeoutError("timeout"), retry)
+            _, kind, _, accept = ui.show_update_failure.call_args.args
+            self.assertEqual(kind, "network")
+            accept()
+            retry.assert_called_once_with(app, result)
 
     def test_windows_install_with_sha256_downloads(self):
         from services import updater as upd
@@ -683,8 +717,9 @@ class TestInAppUpdateRequiresSha256(unittest.TestCase):
             )
             upd._start_mac_download(app, result)
         dl.assert_not_called()
-        ui.show_error.assert_called()
-        wb.open.assert_called()
+        ui.show_update_failure.assert_called_once()
+        self.assertEqual(ui.show_update_failure.call_args.args[1], "missing")
+        wb.open.assert_not_called()
 
 
 class TestCheckForUpdate(unittest.TestCase):

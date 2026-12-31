@@ -65,6 +65,7 @@ HIDDENIMPORTS_COMMON: list[str] = [
     "ui",
     "ui.widgets",
     "ui.mini_window",
+    "ui.mini_face",
     "ui.time_picker",
     "ui.full_window",
     "ui.context_menus",

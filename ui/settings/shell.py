@@ -7,9 +7,9 @@ import logging
 import tkinter as tk
 
 from app.timers import safe_after, safe_after_cancel
-from core.countdown_core import APP_NAME
+from core.countdown_core import APP_NAME, __version__
 from ui.app_dialogs import show_error
-from ui.design.themed import register_themed
+from ui.design.themed import register_themed, themed_frame, themed_label
 from ui.design.tokens import (
     FONT_BODY,
     FONT_CAPTION,
@@ -22,17 +22,19 @@ from ui.design.tokens import (
     SPACE_SM,
 )
 from ui.settings.about_tab import build_about_section
-from ui.settings.appearance import build_appearance_section
+from ui.settings.appearance import build_appearance_section, build_mini_section
 from ui.settings.layout import bind_wheel_tree, divider, make_scroll_page
 from ui.settings.shift_tab import build_shift_section
 from ui.settings.sound_tab import build_sound_section
 from ui.settings.system_tab import build_system_section
 from ui.time_picker import _picker_parent
-from ui.window_chrome_dialog import ensure_dialog_visible
+from ui.window_chrome_dialog import dialog_header, ensure_dialog_visible
 
 logger = logging.getLogger("count_down_tool")
 
-_SETTINGS_TAB_KEYS = frozenset({"appearance", "sound", "shift", "system", "about"})
+_TABS = {"system": "常规", "appearance": "外观", "shift": "班次",
+         "sound": "声音", "mini": "Mini 窗口", "about": "关于"}
+_SETTINGS_TAB_KEYS = frozenset(_TABS)
 _TOAST_DEFAULT_MS = 2200
 
 
@@ -71,7 +73,7 @@ def close_settings(app) -> None:
 def show_settings(app, initial_tab: str | None = None) -> None:
     """打开设置中心（单例：已存在则置前）。失败时向用户提示。
 
-    initial_tab: 可选 Tab 键 appearance / sound / shift / system / about；
+    initial_tab: 可选 Tab 键 system / appearance / shift / sound / mini / about；
     就地换肤失败关开后用于恢复原分区。
     """
     try:
@@ -79,7 +81,7 @@ def show_settings(app, initial_tab: str | None = None) -> None:
     except Exception as exc:
         # 设置窗边界：任意构建失败都需提示用户，保留宽捕获
         logger.exception("打开设置中心失败")
-        app._settings_window = None
+        close_settings(app)
         try:
             show_error(
                 app,
@@ -94,7 +96,7 @@ def show_settings(app, initial_tab: str | None = None) -> None:
 
 def _normalize_settings_tab(tab: str | None) -> str:
     """非法或空 Tab 回退到外观。"""
-    if tab and tab in _SETTINGS_TAB_KEYS:
+    if tab and tab in _TABS:
         return tab
     return "appearance"
 
@@ -196,7 +198,7 @@ def show_settings_toast(
 
 def _show_settings_impl(app, initial_tab: str | None = None) -> None:
     """打开设置中心（单例：已存在则强制可见）。"""
-    start_tab = _normalize_settings_tab(initial_tab)
+    start_tab = _normalize_settings_tab(initial_tab or "system")
     existing = getattr(app, "_settings_window", None)
     if existing is not None:
         try:
@@ -222,17 +224,13 @@ def _show_settings_impl(app, initial_tab: str | None = None) -> None:
 
     parent = _picker_parent(app)
     c = app.COLORS
-    win = tk.Toplevel(parent)
+    win = tk.Toplevel(app.master)
+    win.withdraw()
     app._settings_window = win
     win.title(f"{APP_NAME} · 设置")
     win.configure(bg=c["bg"])
     win.geometry(f"{SETTINGS_WIDTH}x{SETTINGS_HEIGHT}")
     win.resizable(False, False)
-    try:
-        if parent is not app.master or parent.winfo_viewable():
-            win.transient(parent)
-    except tk.TclError:
-        pass
 
     # 关闭时清单例并停试听
     def _on_close():
@@ -250,21 +248,18 @@ def _show_settings_impl(app, initial_tab: str | None = None) -> None:
         if getattr(app, "_settings_window", None) is win:
             app._settings_window = None
 
-    win.protocol("WM_DELETE_WINDOW", _on_close)
-    # 使用系统原生边框/标题栏（避免无边框窗在部分机器上不可见或难置前）
-    try:
-        win.bind("<Escape>", lambda e: (_on_close(), "break")[1])
-    except tk.TclError:
-        pass
-
-    # ===== 顶栏 Tab + 单页可滚动内容 =====
-    shell = tk.Frame(win, bg=c["bg"])
-    register_themed(shell, bg="bg")
-    shell.pack(fill=tk.BOTH, expand=True)
-
-    tab_bar = tk.Frame(shell, bg=c.get("title_bar", c["bg"]))
-    register_themed(tab_bar, bg="title_bar")
-    tab_bar.pack(fill=tk.X, side=tk.TOP)
+    tab_bar = themed_frame(win, app, width=166)
+    tab_bar.pack(side="left", fill="y")
+    tab_bar.pack_propagate(False)
+    themed_label(tab_bar, app, "设置", font_size=14, bold=True).pack(
+        anchor="w", padx=22, pady=(16, 24))
+    themed_label(tab_bar, app, f"v{__version__}", fg_role="text_muted",
+                 font_size=10).pack(side="bottom", anchor="w", padx=22, pady=22)
+    shell = themed_frame(win, app, role="bg")
+    shell.pack(fill="both", expand=True)
+    top = themed_frame(shell, app, role="bg")
+    top.pack(fill="x", padx=30)
+    heading, _ = dialog_header(win, top, app, _TABS[start_tab], _on_close)
 
     # 底部轻提示：默认不 pack，有 toast 时再贴底，避免空条遮挡内容
     toast_bg = c.get("toast_bg", c.get("card", c["bg"]))
@@ -298,58 +293,23 @@ def _show_settings_impl(app, initial_tab: str | None = None) -> None:
     register_themed(page_host, bg="bg")
     page_host.pack(fill=tk.BOTH, expand=True)
 
-    tabs_spec = (
-        ("appearance", "外观"),
-        ("sound", "声音"),
-        ("shift", "班次"),
-        ("system", "系统"),
-        ("about", "关于"),
-    )
     pages: dict = {}
     tab_btns: dict = {}
     state = {"tab": start_tab}
     win._settings_tab = start_tab  # type: ignore[attr-defined]
 
-    tab_indicators: dict = {}
-
     def _style_tab(key: str, active: bool, colors=None):
-        btn = tab_btns.get(key)
-        if btn is None:
-            return
-        palette = colors if isinstance(colors, dict) and colors else (
-            getattr(app, "COLORS", None) or c
-        )
-        indicator = tab_indicators.get(key)
-        try:
-            if active:
-                btn.config(
-                    bg=palette.get("title_bar", palette["bg"]),
-                    fg=palette["text"],
-                    font=app._font("label", FONT_BODY, bold=True),
-                )
-                register_themed(btn, bg="title_bar", fg="text")
-                if indicator is not None:
-                    indicator.config(
-                        bg=palette.get("tab_active", palette["accent"])
-                    )
-                    register_themed(indicator, bg="tab_active")
-            else:
-                btn.config(
-                    bg=palette.get("title_bar", palette["bg"]),
-                    fg=palette.get("muted", palette["text_muted"]),
-                    font=app._font("label", FONT_BODY),
-                )
-                register_themed(btn, bg="title_bar", fg="text_muted")
-                if indicator is not None:
-                    indicator.config(bg=palette.get("title_bar", palette["bg"]))
-                    register_themed(indicator, bg="title_bar")
-        except tk.TclError:
-            pass
+        palette = colors or app.COLORS
+        btn = tab_btns[key]
+        bg, fg = ("chip_active", "chip_text") if active else ("card", "text_muted")
+        btn.config(bg=palette[bg], fg=palette[fg])
+        register_themed(btn, bg=bg, fg=fg)
 
     def _show_tab(key: str):
         if key not in pages:
             return
         state["tab"] = key
+        heading.config(text=_TABS[key])
         win._settings_tab = key  # type: ignore[attr-defined]
         for k, frame in pages.items():
             try:
@@ -374,13 +334,11 @@ def _show_settings_impl(app, initial_tab: str | None = None) -> None:
 
     win._settings_show_tab = _show_tab  # type: ignore[attr-defined]
 
-    for key, label in tabs_spec:
-        col = tk.Frame(tab_bar, bg=c.get("title_bar", c["bg"]))
-        register_themed(col, bg="title_bar")
-        col.pack(side=tk.LEFT)
+    for index, (key, label) in enumerate(_TABS.items(), 1):
         btn = tk.Label(
-            col,
-            text=label,
+            tab_bar,
+            text=f"{index:02}    {label}",
+            anchor="w", takefocus=True,
             font=app._font("label", FONT_BODY),
             bg=c.get("title_bar", c["bg"]),
             fg=c.get("muted", c["text_muted"]),
@@ -388,16 +346,10 @@ def _show_settings_impl(app, initial_tab: str | None = None) -> None:
             pady=SPACE_SM + 2,
             cursor="hand2",
         )
-        register_themed(btn, bg="title_bar", fg="text_muted")
-        btn.pack(side=tk.TOP)
-        btn.bind("<Button-1>", lambda e, k=key: _show_tab(k))
-        indicator = tk.Frame(
-            col, bg=c.get("title_bar", c["bg"]), height=2
-        )
-        register_themed(indicator, bg="title_bar")
-        indicator.pack(side=tk.TOP, fill=tk.X)
+        btn.pack(fill="x", padx=10, pady=3)
+        for event in ("<Button-1>", "<Return>", "<space>"):
+            btn.bind(event, lambda e, k=key: _show_tab(k))
         tab_btns[key] = btn
-        tab_indicators[key] = indicator
 
         page = make_scroll_page(page_host, app, c)
         pages[key] = page
@@ -421,7 +373,8 @@ def _show_settings_impl(app, initial_tab: str | None = None) -> None:
     build_sound_section(app, pages["sound"]._settings_content, c, refreshers, win)
     build_shift_section(app, pages["shift"]._settings_content, c, refreshers)
     build_system_section(app, pages["system"]._settings_content, c, refreshers)
-    build_about_section(app, pages["about"]._settings_content, c)
+    build_mini_section(app, pages["mini"]._settings_content, c, refreshers)
+    build_about_section(app, pages["about"]._settings_content, c, refreshers)
 
     _show_tab(start_tab)
     win.update_idletasks()

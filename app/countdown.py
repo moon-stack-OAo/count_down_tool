@@ -87,6 +87,8 @@ class CountdownController:
             style_name = "Accent.TButton"
         try:
             btn.config(style=style_name, text=button_text_for_state(state))
+            if hasattr(app, "_show_timer_state"):
+                app._show_timer_state()
         except tk.TclError:
             logger.debug("主按钮样式切换失败", exc_info=True)
 
@@ -205,6 +207,9 @@ class CountdownController:
     def draw_progress_bar(self, ratio: float):
         """在 Canvas 上绘制细进度条；完成态用 success 色。"""
         app = self.app
+        if hasattr(app, "_draw_scale"):
+            app._draw_scale(ratio)
+            return
         canvas = getattr(app, "progress_canvas", None)
         fill_id = getattr(app, "_progress_fill_id", None)
         if not canvas or fill_id is None:
@@ -234,9 +239,11 @@ class CountdownController:
     def on_time_changed(self, *args):
         """当用户修改时间时，实时更新目标时间显示。"""
         app = self.app
-        if not app._applying_preset:
-            app._preset_duration = None
-            app._shift_mode = False
+        # 预设和换肤会分三次回填输入，期间不能覆盖真实目标或暂停余量。
+        if app._applying_preset:
+            return
+        app._preset_duration = None
+        app._shift_mode = False
         try:
             h = int(app.hour_var.get())
             m = int(app.minute_var.get())
@@ -255,6 +262,9 @@ class CountdownController:
         except (ValueError, TypeError, tk.TclError):
             # 输入中间态（空/非数字）时静默
             pass
+        finally:
+            if hasattr(app, "_refresh_details"):
+                app._refresh_details(datetime.now())
 
     def toggle_countdown(self):
         app = self.app
@@ -400,11 +410,11 @@ class CountdownController:
         rem_sec = remaining_seconds(target_time, datetime.now())
         if rem_sec <= 0:
             self.clear_paused_remaining()
-            app.countdown_text = "已到时间!"
-            app.countdown_label.config(text="已到时间!", style="Success.TLabel")
+            app.countdown_text = "00:00:00"
+            app.countdown_label.config(text=app.countdown_text, style="Success.TLabel")
             app._progress_value = 1.0
-            self.draw_progress_bar(1.0)
             self.set_state(ACTION_FINISH)
+            self.draw_progress_bar(1.0)
             app._sync_mini_state()
             self.on_countdown_finished()
             app._countdown_timer_id = None
@@ -488,7 +498,8 @@ class CountdownController:
         app.countdown_label.config(style=flash_style)
         app._alarm_count += 1
         if app._alarm_count >= 6:
-            app.countdown_label.config(style="Countdown.TLabel")
+            app.countdown_label.config(style="Success.TLabel" if app._state == STATE_FINISHED
+                                       else "Countdown.TLabel")
             app._alarm_count = 0
             app._alarm_timer_id = None
             return

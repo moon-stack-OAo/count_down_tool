@@ -11,16 +11,16 @@ from tkinter import filedialog
 from app.timers import safe_after, safe_after_cancel
 from ui.app_dialogs import ask_yes_no, show_error, temporary_withdraw
 from ui.design.themed import themed_frame, themed_label
-from ui.design.tokens import FONT_CAPTION, SETTINGS_WIDTH, SPACE_SM, SPACE_XS
+from ui.design.tokens import FONT_CAPTION, SPACE_XS
 from ui.settings.layout import (
     bind_wheel_tree,
-    card,
+    choices,
     divider,
-    pill,
-    section_title,
+    option_row,
     selectable_row,
-    set_selectable_selected,
+    switch_row,
 )
+from ui.window_chrome_dialog import action_button
 
 logger = logging.getLogger("count_down_tool")
 
@@ -42,10 +42,7 @@ def build_sound_section(app, parent, c, refreshers, win) -> None:
         touch_sound_history,
     )
 
-    sound_card = card(parent, c)
-
-    sound_rows = {}
-    history_frame = themed_frame(sound_card, app, role="card", c=c)
+    history_frame = themed_frame(parent, app, role="bg", c=c)
 
     def _tray_refresh():
         try:
@@ -200,71 +197,19 @@ def build_sound_section(app, parent, c, refreshers, win) -> None:
         win._preview_refresh_after_ids = ids  # type: ignore[attr-defined]
 
     # 静音开关
-    mute_lbl = selectable_row(
-        sound_card,
-        app,
-        c,
-        "结束静音",
-        selected=False,
-        on_click=_toggle_mute,
-        pady=SPACE_SM,
-    )
-
-    divider(sound_card, c)
-
-    section_title(sound_card, app, c, "结束音效")
-
-    for sid, name in SOUND_PRESETS:
-        row = selectable_row(
-            sound_card,
-            app,
-            c,
-            name,
-            selected=False,
-            on_click=lambda s=sid: _set_sound(s),
-        )
-        row._sound_name = name  # type: ignore[attr-defined]
-        sound_rows[sid] = row
-
-    # 自定义当前项提示
-    custom_lbl = themed_label(
-        sound_card,
-        app,
-        "",
-        fg_role="text_dim",
-        bg_role="card",
-        font_size=FONT_CAPTION,
-        c=c,
-        padx=SPACE_SM,
-        pady=SPACE_XS,
-        wraplength=SETTINGS_WIDTH - 96,
-        justify=tk.LEFT,
-    )
-    custom_lbl.pack(fill=tk.X)
-
-    history_frame.pack(fill=tk.X, pady=(SPACE_XS, 0))
-
-    btn_row = themed_frame(sound_card, app, role="card", c=c)
-    btn_row.pack(fill=tk.X, pady=(SPACE_SM, 0))
-
-    pill(btn_row, "导入文件…", app=app, c=c, primary=False, command=_import_sound).pack(
-        side=tk.LEFT, padx=(0, SPACE_SM)
-    )
-    preview_btn = pill(btn_row, "试听", app=app, c=c, primary=True, command=_preview)
-    preview_btn.pack(side=tk.LEFT, padx=(0, SPACE_SM))
-    stop_btn = pill(btn_row, "停止试听", app=app, c=c, primary=False, command=_stop_preview)
-    stop_btn.pack(side=tk.LEFT)
-
-    util_row = themed_frame(sound_card, app, role="card", c=c)
-    util_row.pack(fill=tk.X, pady=(SPACE_SM, 0))
-    pill(
-        util_row,
-        "清空历史与未使用…",
-        app=app,
-        c=c,
-        primary=False,
-        command=_clear_history_and_orphans,
-    ).pack(side=tk.LEFT)
+    paint_mute = switch_row(parent, app, "结束静音", "关闭结束提示音，保留视觉提醒",
+                            lambda: app._sound_muted, _toggle_mute)
+    divider(parent, c)
+    row, _ = option_row(parent, app, "结束音效")
+    preview_btn = action_button(row, app, "试听", _preview)
+    preview_btn.pack(side="right")
+    paint_sound = choices(parent, app, SOUND_PRESETS, lambda: app._sound_id, _set_sound)
+    row, custom_lbl = option_row(parent, app, "自定义音效", "导入后会复制到本地音效库")
+    action_button(row, app, "导入文件", _import_sound).pack(side="right")
+    divider(parent, c)
+    row, _ = option_row(parent, app, "最近使用")
+    action_button(row, app, "清空与清理", _clear_history_and_orphans).pack(side="right")
+    history_frame.pack(fill="x")
 
     def _rebuild_history():
         for child in list(history_frame.winfo_children()):
@@ -282,14 +227,9 @@ def build_sound_section(app, parent, c, refreshers, win) -> None:
             except (OSError, TypeError, ValueError, AttributeError):
                 pass
         if not history:
+            themed_label(history_frame, app, "尚未导入音效", bg_role="bg",
+                         fg_role="text_muted", font_size=9).pack(anchor="w")
             return
-        section_title(
-            history_frame,
-            app,
-            c,
-            "最近导入",
-            pady=(SPACE_SM, SPACE_XS),
-        )
         cur = str(getattr(app, "_sound_id", "soft") or "soft")
         cur_path = str(getattr(app, "_sound_path", "") or "")
         for entry in history[:8]:
@@ -308,7 +248,7 @@ def build_sound_section(app, parent, c, refreshers, win) -> None:
             selectable_row(
                 history_frame,
                 app,
-                c,
+                app.COLORS,
                 label,
                 selected=selected,
                 on_click=lambda p=path: _select_history(p),
@@ -335,19 +275,9 @@ def build_sound_section(app, parent, c, refreshers, win) -> None:
             bind_wheel_tree(history_frame, canvas)
 
     def _refresh():
-        muted = bool(getattr(app, "_sound_muted", False))
-        try:
-            set_selectable_selected(mute_lbl, muted, text="结束静音")
-        except tk.TclError:
-            pass
+        paint_mute()
+        paint_sound()
         cur = str(getattr(app, "_sound_id", "soft") or "soft")
-        for sid, lbl in sound_rows.items():
-            try:
-                set_selectable_selected(
-                    lbl, sid == cur, text=lbl._sound_name  # type: ignore[attr-defined]
-                )
-            except tk.TclError:
-                pass
         path = str(getattr(app, "_sound_path", "") or "")
         if cur == SOUND_ID_CUSTOM and path:
             base = os.path.basename(path) or path
@@ -355,23 +285,15 @@ def build_sound_section(app, parent, c, refreshers, win) -> None:
                 base = base[:33] + "…"
             tip = f"当前自定义：{base}"
         else:
-            tip = "可导入本地音频作为结束提示音"
+            tip = "导入后会复制到本地音效库"
         try:
             custom_lbl.config(text=tip)
         except tk.TclError:
             pass
         _rebuild_history()
         playing = is_sound_playing()
-        palette = getattr(app, "COLORS", None) or c
-        try:
-            preview_btn.config(
-                fg=palette["text_muted"] if playing else palette["bg"]
-            )
-            stop_btn.config(
-                fg=palette["text"] if playing else palette["text_muted"]
-            )
-        except tk.TclError:
-            pass
+        preview_btn.config(text="停止试听" if playing else "试听",
+                           command=_stop_preview if playing else _preview)
 
     refreshers.append(_refresh)
     _refresh()

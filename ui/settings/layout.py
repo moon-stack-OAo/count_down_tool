@@ -6,8 +6,8 @@ from __future__ import annotations
 import platform
 import tkinter as tk
 
-from ui.design.themed import register_themed
-from ui.design.tokens import SPACE_MD, SPACE_SM, SPACE_XS
+from ui.design.themed import register_themed, themed_frame, themed_label
+from ui.design.tokens import SPACE_SM, SPACE_XS
 from ui.widgets import (
     ThinScrollbar,
     accent_bar,
@@ -19,6 +19,7 @@ from ui.widgets import (
     selectable_row,
     set_selectable_selected,
 )
+from ui.window_chrome_dialog import action_button
 
 
 def make_scroll_page(host: tk.Frame, app, c) -> tk.Frame:
@@ -126,7 +127,7 @@ def make_scroll_page(host: tk.Frame, app, c) -> tk.Frame:
 
     content = tk.Frame(body, bg=c["bg"])
     register_themed(content, bg="bg")
-    content.pack(fill=tk.BOTH, expand=True, padx=SPACE_MD, pady=(SPACE_MD, SPACE_SM))
+    content.pack(fill=tk.BOTH, expand=True, padx=28, pady=(20, SPACE_SM))
 
     page._settings_canvas = canvas  # type: ignore[attr-defined]
     page._settings_content = content  # type: ignore[attr-defined]
@@ -200,6 +201,74 @@ def bind_wheel_tree(root: tk.Misc, canvas: tk.Canvas) -> None:
         pass
 
 
+def option_row(parent, app, title, description="", *, role="bg"):
+    row = themed_frame(parent, app, role=role)
+    row.pack(fill="x", pady=12)
+    labels = themed_frame(row, app, role=role)
+    labels.pack(side="left", fill="x", expand=True)
+    themed_label(labels, app, title, bg_role=role, font_size=11).pack(fill="x")
+    detail = themed_label(labels, app, description, bg_role=role, fg_role="text_muted",
+                          font_size=9, wraplength=290, justify="left")
+    if description:
+        detail.pack(fill="x", pady=(3, 0))
+    return row, detail
+
+
+def switch_row(parent, app, title, description, read, command, *, role="bg"):
+    row, _ = option_row(parent, app, title, description, role=role)
+    switch = tk.Canvas(row, width=42, height=24, highlightthickness=0, bd=0,
+                       bg=app.COLORS[role], takefocus=True, cursor="hand2")
+    register_themed(switch, bg=role)
+    switch.pack(side="right")
+
+    def refresh():
+        c = app.COLORS
+        active = read()
+        fill = c["btn_primary" if active else "border"]
+        switch.delete("all")
+        switch.create_line(12, 12, 30, 12, width=22, capstyle="round", fill=fill)
+        x = 30 if active else 12
+        switch.create_oval(x-8, 4, x+8, 20, fill=c["white"], outline="")
+
+    for event in ("<Button-1>", "<space>", "<Return>"):
+        switch.bind(event, lambda e: command())
+    refresh()
+    return refresh
+
+
+def choices(parent, app, options, read, command, *, swatches=None):
+    """按可用宽度均分选项，主题选择可附固定色样。"""
+    group = themed_frame(parent, app, role="bg")
+    group.pack(fill="x", pady=(6, 16))
+    buttons = {}
+    for i, (key, text) in enumerate(options):
+        group.columnconfigure(i, weight=1, uniform="choice")
+        btn = action_button(group, app, text, lambda k=key: command(k))
+        btn.configure(padx=1, pady=8)
+        btn.grid(row=0, column=i, sticky="ew", padx=3)
+        if swatches:
+            btn.config(compound="top", font=app._font("label", 9), pady=10)
+            dot = tk.PhotoImage(master=btn, width=24, height=31)
+            for y in range(22):
+                dx = int((121 - (y - 10.5)**2)**0.5)
+                dot.put(swatches[key], to=(12-dx, y, 12+dx, y+1))
+            btn.config(image=dot)
+            btn.image = dot
+        buttons[key] = btn
+
+    def refresh():
+        c = app.COLORS
+        for key, btn in buttons.items():
+            selected = read() == key
+            bg = ("chip_active" if swatches else "btn_primary") if selected else (
+                "card" if swatches else "chip")
+            fg = "btn_on_primary" if selected and not swatches else "text"
+            btn.config(bg=c[bg], fg=c[fg])
+
+    refresh()
+    return refresh
+
+
 def card(parent, c) -> tk.Frame:
     """设置分区卡片（委托通用 make_settings_card）。"""
     return make_settings_card(parent, c)
@@ -212,6 +281,9 @@ def pill(parent, text, *, app, c, primary=True, command=None):
 
 # 小组件 re-export（设置 Tab 可从 layout 统一导入）
 __all__ = (
+    "choices",
+    "option_row",
+    "switch_row",
     "make_scroll_page",
     "bind_wheel_tree",
     "card",

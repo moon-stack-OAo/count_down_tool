@@ -13,6 +13,8 @@ from core.countdown_core import (
 from core.themes import list_themes
 from services.autostart import is_autostart_enabled, set_autostart
 from services.menu_labels import (  # re-export 兼容；真源在 services/menu_labels
+    TRAY_QUICK_START_MENU_LABEL,
+    TRAY_QUICK_START_PRESETS,
     tray_mini_menu_label,
     tray_window_menu_label,
 )
@@ -145,8 +147,6 @@ def set_mini_text_color(app, role, color_key):
         cfg[role] = color_key
     app._mini_text = cfg
     app._save_config()
-    # 强制下次 sync 重绘字色（绕过 text/state 未变时的缓存）
-    app._mini_sync_cache = None
     from ui.mini_window import sync_mini_state
 
     sync_mini_state(app)
@@ -164,7 +164,6 @@ def reset_mini_text_colors(app):
     """恢复 Mini 字色为默认。"""
     app._mini_text = {}
     app._save_config()
-    app._mini_sync_cache = None
     from ui.mini_window import sync_mini_state
 
     sync_mini_state(app)
@@ -185,6 +184,11 @@ def _fill_full_menu(menu, app):
         return
     menu.add_command(label="切换到 Mini 模式", command=app._switch_to_mini)
     add_countdown_toggle_item(menu, app)
+    if not app._inputs_locked():
+        quick = _styled_menu(app, menu)
+        for label, *hms in TRAY_QUICK_START_PRESETS:
+            quick.add_command(label=label, command=lambda t=hms: app._set_preset_time(*t))
+        menu.add_cascade(label=TRAY_QUICK_START_MENU_LABEL, menu=quick)
     menu.add_separator()
     def _open_settings():
         from ui.settings_window import show_settings

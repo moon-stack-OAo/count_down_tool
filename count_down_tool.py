@@ -47,7 +47,6 @@ from core.countdown_core import (
     next_second_delay_ms,
     resource_path,
     should_start_mini,
-    should_update_mini_clock,
     user_config_path,
 )
 from core.themes import DEFAULT_THEME_ID, resolve_theme
@@ -81,11 +80,10 @@ _ICON_PATH = resource_path(os.path.join("assets", "count_down_tool.ico"))
 
 @install_state_properties
 class CountdownApp:
-    WINDOW_WIDTH = 500
-    # 原生标题栏约 30px；原 520 含自绘标题 48px，改为内容区高度并略增工具条余量
-    WINDOW_HEIGHT = 510
-    MINI_WIDTH = 236
-    MINI_HEIGHT = 56
+    WINDOW_WIDTH = 424
+    WINDOW_HEIGHT = 420
+    MINI_WIDTH = 360
+    MINI_HEIGHT = 94
     # macOS Retina / Tk 点阵下 Mini 易偏小，约为 Windows 的 1.9 倍
     MINI_WIDTH_MAC = 450
     MINI_HEIGHT_MAC = 108
@@ -111,6 +109,7 @@ class CountdownApp:
         self.master.title(APP_NAME)
         self.master.geometry(f"{self.WINDOW_WIDTH}x{self.WINDOW_HEIGHT}")
         self.master.resizable(False, False)
+        self.master.withdraw()
 
         # 结构化状态：app._xxx 由 install_state_properties 绑定（duck-type 兼容）
         self.state = PersistedState()
@@ -137,13 +136,7 @@ class CountdownApp:
         # Mini 模式相关（非持久化 UI 句柄）
         self._is_mini = False
         self.mini_window = None
-        self.mini_countdown_label = None
-        self.mini_time_label = None
-        self.mini_target_label = None
-        self.mini_left_stack = None
-        self.mini_sep_label = None
-        self.mini_main_frame = None
-        self.mini_content_frame = None
+        self.mini_canvas = None
         self.mini_btn_frame = None
         self.mini_menu_btn = None
         self.mini_expand_btn = None
@@ -159,8 +152,6 @@ class CountdownApp:
         self.countdown_text = "--:--:--"
 
         self._resize_data = None  # Mini 边缘缩放状态
-        self._mini_sync_cache = None  # Mini 倒计时/字色上次同步快照
-        self._mini_clock_hms = None  # Mini 时钟上次 "%H:%M:%S"
         self._config_file = user_config_path()
         self._load_config()
         self.master.configure(bg=self.COLORS["bg"])
@@ -176,6 +167,7 @@ class CountdownApp:
         self._setup_styles()
         self._setup_ui()
         self._on_time_changed()
+        _chrome.make_borderless(self.master)
         self.update_clock()
         tray_ok = self._init_tray_icon()
         self._center_window_later()
@@ -187,6 +179,8 @@ class CountdownApp:
                 has_last_mode=has_last,
         ):
             self._switch_to_mini()
+        else:
+            self.master.deiconify()
         # 二次启动唤醒：轮询 show.request（跨平台文件标志）
         self._start_show_request_poll()
         # 启动诊断：MOTW 解锁提示、托盘失败可见提示（延后避免挡启动动画）
@@ -519,15 +513,12 @@ class CountdownApp:
         try:
             now = datetime.now()
             # 主窗时钟：重建窗口期间标签可能暂时为 None，跳过本次但不停链
-            label = self.current_time_label
-            if label is not None:
-                label.config(text=now.strftime("%H:%M:%S"))
-            # Mini 时钟 %H:%M:%S：秒未变则跳过 configure
-            if self.mini_time_label:
-                hms = now.strftime("%H:%M:%S")
-                if should_update_mini_clock(self._mini_clock_hms, hms):
-                    self.mini_time_label.config(text=hms)
-                    self._mini_clock_hms = hms
+            self._refresh_details(now)
+            if self.mini_window and self._mini_style == "dashboard":
+                self._sync_mini_state()
+            settings = getattr(self, "_settings_window", None)
+            if getattr(settings, "_settings_tab", None) == "mini":
+                settings._refresh_mini_preview()
         except tk.TclError:
             # 窗口已毁时勿再调度
             self._clock_timer_id = None
